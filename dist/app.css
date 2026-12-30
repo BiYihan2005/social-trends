@@ -217,3 +217,16 @@ pre{background:#f2f5fc;color:#29426b;border-radius:9px;padding:15px;font-size:.8
 .monitor footer a{font-size:.875rem}
 @media(max-width:640px){.monitor .cluster button:last-child{display:inline-flex}.monitor .cluster>small{display:none}.routehelp{padding:14px}.guideStep{gap:9px}}
 
+
+.cloudbar,.cloudkey{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.cloudbar{border-bottom:1px solid #dce3ee;padding:17px 2px;line-height:1.55}
+.cloudbar b,.cloudkey b{color:#142545;font-size:.98rem}
+.cloudbar span,.cloudkey div{font-size:.9rem;color:#566681}
+.cloudbar span{margin-left:15px}
+.cloudbar .actions,.cloudkey .actions{flex-shrink:0}
+.cloudbar .actions span{margin-left:0;color:inherit}
+.cloudkey{border-bottom:1px solid #dce3ee;padding:14px 0;line-height:1.7}
+.cloudkey small{font-size:.78rem;color:#31518c}
+.modalbody a{color:#244a91}
+@media(max-width:760px){.cloudbar span{display:block;margin-left:0;max-width:38em}.cloudbar .actions{gap:5px}.cloudbar,.cloudkey{flex-wrap:wrap}.cloudbar{padding:15px 0}.cloudbar .actions button{font-size:.8rem}.monitor>header .cluster .ico{display:none}.monitor>header .cluster button.square .ico{display:block}.monitor>header .cluster button{padding-inline:5px}}
+
