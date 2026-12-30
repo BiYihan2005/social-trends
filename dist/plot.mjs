@@ -10,6 +10,8 @@ export const plotStyle = `
 .sp-item i{display:inline-block;border-radius:2px;height:9px;width:9px;margin-right:5px}
 .sp-item strong{font-size:1.15rem;line-height:1.45;letter-spacing:-.02em}
 .sp-item small{color:#67778d;font-size:.75rem}
+.sp-count{display:inline-block;white-space:nowrap}
+@container(max-width:520px){.sp-item .sp-count{display:block;margin-top:2px}.sp-item .sp-read{white-space:normal}}
 .sp-read{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sp-axes{padding:4px 6px 22px 45px}
 .sp-graph{height:202px;position:relative;touch-action:pan-y;cursor:crosshair;outline-offset:3px}
@@ -41,19 +43,19 @@ const h = s => String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt
 const fmt = n => n == null ? '—' : n.toLocaleString('en-US')
 const time = t => new Date(t + 8*3600000).toISOString().slice(0,19).replace('T',' ')
 function readingTime(point,short=false){
-  if(!point)return '该时刻未采样'
+  if(!point)return '这个时间没有记录'
   const begin=point[4],end=point[2]
   const clock=t=>short?time(t).slice(5,16).replace('-','/'):time(t)
   const interval=begin==null?'':clock(begin)+' 至 '
   const finish=short && begin!=null && time(begin).slice(0,10)===time(end).slice(0,10)
     ? time(end).slice(11,16) : clock(end)
-  return interval+finish+(short?'':' UTC+8')
+  return interval+finish+(short?'':' 北京时间（UTC+8）')
 }
 const colors = ['#15986d','#3779dd','#ed852e']
 const number = n => Math.round(n*100)/100
 function compact(n) {
   if (Math.abs(n)<1000) return String(number(n))
-  const [d,s] = Math.abs(n)>=1e8 ? [1e8,'亿'] : Math.abs(n)>=1e4 ? [1e4,'万'] : [1000,'k']
+  const [d,s] = Math.abs(n)>=1e8 ? [1e8,'亿'] : Math.abs(n)>=1e4 ? [1e4,'万'] : [1000,'千']
   return number(n/d)+s
 }
 
@@ -96,7 +98,7 @@ export function plot(c,p,mode,mini=false) {
   return wrapper({channels,delta,step,mini,boost:[p.boostFrom,p.boostTo],paid:p.boost>0})
 }
 export function fanPlot(data,mini=false) {
-  const channels = prepare([{label:'粉丝',points:data}],0,0,false,true)
+  const channels = prepare([{label:'粉丝净增',points:data}],0,0,false,true)
   return wrapper({channels,mini,fan:true})
 }
 
@@ -127,13 +129,13 @@ function promotion(model,first,right,drawn) {
   const stamp=t=>model.mini?time(t).slice(5,16).replace('-','/'):time(t)
   const description=confirmed ? '投流 '+stamp(from)+' 至 '+stamp(to) :
     pending ? '投流开始 '+stamp(from)+' · 结束待确认' : '投流时段待确认'
-  const caution=model.mini?'':`<span>${hasStart?'UTC+8 · ':''}仅记录投放时间，无法据此判断增量来源。</span>`
+  const caution=model.mini?'':`<span>${hasStart?'北京时间 · ':''}投流期间的增长不一定都来自广告。</span>`
   return {svg,note:`<div class="sp-promo"><b>${marker}${description}</b>${caution}</div>`}
 }
 
 function wrapper(model) {
   const {channels,mini} = model
-  if (!channels.length) return '<div class="sp-plot"><div class="sp-empty">暂无实测指标</div>'+promotion(model,0,0,false).note+'</div>'
+  if (!channels.length) return '<div class="sp-plot"><div class="sp-empty">还没有记录到数据</div>'+promotion(model,0,0,false).note+'</div>'
   const options = channels.map((ch,i)=>`<option value="${i}">${h(ch.label)}</option>`).join('')
   const controls = mini ? '' : `<div class="sp-actions"><span class="sp-guide"></span>
     ${channels.length>1?`<select aria-label="单独查看指标"><option value="-1">全部指标</option>${options}</select>`:''}
@@ -194,7 +196,7 @@ function draw(model,focus,zoom,page) {
   const legend=visible.map(ch=>{
     const end=ch.values.at(-1), count=ch.values.reduce((n,v)=>n+(v[1]!=null),0)
     const actual=readingTime(end)
-    return `<div class="sp-item"><span><i style="background:${ch.color}"></i>${h(ch.label)} <small>${count} 点</small></span>
+    return `<div class="sp-item"><span><i style="background:${ch.color}"></i>${h(ch.label)} <small class="sp-count" title="${delta?'当前图中能算出新增数量的时段数':'当前图中有这项数据的记录次数'}">已记录 ${count} 次</small></span>
       <strong title="${actual}">${fmt(end?.[1])}</strong>${mini?'':`<small class="sp-read" title="${actual}">${readingTime(end,true)}</small>`}</div>`
   }).join('')
   const grid=ticks.map(n=>`<path d="M0 ${y(n)}h600" stroke="${n===0?'#cbd5e1':'#e6eaf0'}" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
@@ -236,15 +238,15 @@ function draw(model,focus,zoom,page) {
   const breaks = delta ? times.filter((t,j)=>j && (t-times[j-1]>step || lines.some(m=>m.get(t)?.[1]==null))) : []
   const gaps=breaks.map(t=>`<path d="M${x(t)} 0v100" stroke="#8393a8" stroke-dasharray="2 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
   const marks=`<svg aria-hidden="true" viewBox="0 0 600 100" preserveAspectRatio="none">${promo.svg}${grid}${gaps}${traces}</svg>`
-  const type=fan?'线性':delta?'增量 · 线性':'累计 · log(1+n)'
-  const guide=type+(promo.svg.includes('<rect')?' · 浅黄为投流时段':'')
+  const type=fan?'比首次记录增减的粉丝数':delta?'各时段新增':'累计值 · 纵轴越往上，每格代表的数量越多'
+  const guide=(mini&&!fan&&!delta?'累计值 · 纵轴每格数量不同':type)+(promo.svg.includes('<rect')?' · 浅黄色是投流时段':'')
   const currentTimes=new Set(visible.map(ch=>ch.values.at(-1)?.[2]))
-  const now=delta?' · 期初':currentTimes.size>1?' · 各项最近观测':''
-  const tip=delta?'无可比增量，需相邻两期数据':'暂无有效观测'
+  const now=delta?' · 所在时段的起点':currentTimes.size>1?' · 各项更新时间不同':''
+  const tip=delta?'还算不出新增数量，需要连续两次可比较的记录。':'这个时段还没有数据'
   const html=`<div class="sp-legend">${legend}</div>
-    <div class="sp-axes"><div class="sp-graph" role="slider" tabindex="0" aria-label="${type}，左右键逐期查看" aria-valuemin="1" aria-valuemax="${times.length}" aria-valuenow="${times.length}">
+    <div class="sp-axes"><div class="sp-graph" role="slider" tabindex="0" aria-label="${type}，按左右键查看各时段数据" aria-valuemin="1" aria-valuemax="${times.length}" aria-valuenow="${times.length}">
     ${empty?`<div class="sp-empty">${tip}</div>`:marks+tickText}<div class="sp-timeaxis">${tickX}</div><div class="sp-track" hidden></div></div></div>
-    <div class="sp-info"><span class="sp-time">${time(last)} UTC+8${now}</span><span>${guide}</span></div>${promo.note}`
+    <div class="sp-info"><span class="sp-time">${time(last)} 北京时间${now}</span><span>${guide}</span></div>${promo.note}`
   return {html,times,visible,lines,px,y,page,pages,total:all.length}
 }
 
@@ -275,7 +277,7 @@ export function bindPlots() {
         track.hidden=false
         track.style.left=center+'%'
         track.innerHTML=''
-        label.textContent=time(t)+' UTC+8'+(model.delta?' · 期初':'')
+        label.textContent=time(t)+' 北京时间'+(model.delta?' · 所在时段的起点':'')
         lines.forEach((points,i)=>{
           const point=points.get(t),n=point?.[1]
           values[i].textContent=fmt(n)
@@ -334,7 +336,7 @@ export function bindPlots() {
       span.onclick=()=>{zoom=!zoom;page=zoom?Infinity:0;paint()}
       const select=root.querySelector('select')
       if(select)select.onchange=()=>{focus=Number(select.value);page=zoom?Infinity:0;paint()}
-      root.querySelector('.sp-guide').textContent=(zoom?(page+1)+' / '+state.pages+' · ':'')+(model.fan?'左右键查看粉丝变化':model.delta?'按观测结束时间分组，灰虚线标缺测，横杠为零值':'指标线上的虚线表示断采或换源')
+      root.querySelector('.sp-guide').textContent=(zoom?(page+1)+' / '+state.pages+' · ':'')+(model.fan?'按左右键查看粉丝变化':model.delta?'灰色虚线表示部分数据无法比较，短横线表示新增为 0':'虚线表示记录间隔有变化，或数据来源不同')
     }
     paint()
   })
