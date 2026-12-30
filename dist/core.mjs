@@ -34,7 +34,7 @@ export function event(c,action,detail='',at=clock(c)){
 }
 export function campaign(opts={}){
   const now=Date.now()
-  return {id:identifier(),name:'',brand:'',product:'',topic:'',brief:'',official:'',keywords:'',platforms:['小红书'],source:'csv',demo:false,
+  return {id:identifier(),name:'',brand:'',product:'',topic:'',brief:'',official:'',keywords:'',platforms:['小红书'],xProvider:'twittrapi',features:[],source:'csv',demo:false,
     launch:now,finish:now+7*86400000,start:now,end:now+7*86400000,now,state:'active',intervalMinutes:20,windowHours:48,followerSamples:[],officials:{},maxCalls:1000,calls:0,budget:null,extra:0,profit:null,confirmed:false,
     weights:{likes:1,comments:3,saves:0,shares:0,reposts:0},target:1000,posts:[],log:[],note:'',...opts}
 }
@@ -48,10 +48,18 @@ export function validate(c){
 export function register(c,data,registered=clock(c)){
   const {platform}=data, url=canonical(data.url,platform)
   valid(c.platforms.includes(platform),'请选择活动已配置的平台')
-  if(c.source==='api') valid(platform==='Mastodon'&&/^https:\/\/mastodon\.social\/@[\w]+\/\d+$/.test(url),'本地采集仅支持 mastodon.social 的公开帖标准链接')
-  valid(!c.posts.some(p=>p.url===url||c.source==='api'&&p.url.split('/').pop()===url.split('/').pop()),'此帖子已登记，重复链接已拦截')
+  if(c.source==='api'){
+    if(platform==='小红书')valid(/^https:\/\/www\.xiaohongshu\.com\/explore\/[a-f0-9]{24}$/.test(url),'请在浏览器打开笔记，复制含 explore 和笔记编号的完整链接。短链接不能直接采集。')
+    else if(platform==='公众号'){
+      const link=new URL(url),q=link.searchParams
+      valid(link.host==='mp.weixin.qq.com'&&(/^\/s\/[\w-]{5,128}$/.test(link.pathname)&&!link.search||
+        link.pathname==='/s'&&[...q.keys()].join(',')==='__biz,idx,mid,sn'&&/^\d+$/.test(q.get('idx'))&&/^\d+$/.test(q.get('mid'))&&[...q.values()].every(v=>/^[\w+=.-]+$/.test(v))),'请从公众号文章右上角复制完整的公开文章链接。')
+    }else if(platform==='X')valid(/^https:\/\/x\.com\/i\/status\/[1-9]\d{0,19}$/.test(url),'请复制含 status 和数字帖号的 X 原帖链接。')
+    else valid(platform==='Mastodon'&&/^https:\/\/mastodon\.social\/@[\w]+\/\d+$/.test(url),'请选择小红书、公众号或 X。')
+  }
+  valid(!c.posts.some(p=>p.url===url||c.source==='api'&&platform==='Mastodon'&&p.platform===platform&&p.url.split('/').pop()===url.split('/').pop()),'此帖子已登记，重复链接已拦截')
   const p={id:identifier(),platform,url,registered,account:data.account||'',title:data.title||'',published:data.published??null,
-    kind:data.kind||'unknown',cost:data.cost??null,boost:data.boost??null,deal:data.deal||'',boostFrom:data.boostFrom??null,boostTo:data.boostTo??null,
+    userId:data.userId||'',kind:data.kind||'unknown',cost:data.cost??null,boost:data.boost??null,deal:data.deal||'',boostFrom:data.boostFrom??null,boostTo:data.boostTo??null,
     samples:[],feedback:[],error:'',failures:0,retryAt:null}
   c.posts.push(p)
   return p
@@ -125,7 +133,8 @@ export function importRows(original,rows){
     valid(c.platforms.includes(r.platform),line+'平台未在活动设置中启用')
     valid(t>=c.start&&t<=c.end,line+'采集时间不在监测窗口内，请检查活动日期')
     valid(t<=Date.now()+60000,line+'采集时间在未来')
-    valid(original.source==='api'?r.provider==='mastodon':!r.provider,line+'来源与活动不符，请分开导入')
+    const origin={X:c.xProvider||'twittrapi',小红书:'tikhub',公众号:'tikhub',Mastodon:'mastodon'}[r.platform]
+    valid(original.source==='api'?!!origin&&r.provider===origin:!r.provider,line+'来源与活动不符，请分开导入')
     let p=c.posts.find(p=>p.url===r.url)
     if(c.source==='api')valid(p&&t>=windowStart(c,p),line+'本地采样必须对应已登记的有效任务')
     if(!p)p=register(c,{...r,published})
@@ -133,7 +142,7 @@ export function importRows(original,rows){
     if(!indexed.has(p))indexed.set(p,new Map(p.samples.map(s=>[s.t,s])))
     for(const [key,val] of Object.entries({account:r.account,title:r.title,cost:r.cost,boost:r.boost,published,kind:r.kind})){
       if(val==null||val===''||(key==='kind'&&val==='unknown'))continue
-      if(key==='title'&&p.title)continue
+      if(key==='title'&&p.title||c.source==='api'&&r.platform!=='Mastodon'&&key==='account'&&p.account)continue
       if(c.source==='api'&&key==='published'&&Math.floor(p.published/60000)===Math.floor(val/60000))p.published=val
       if(c.source==='api'&&key==='account'&&p.account.replace(/^@/,'').toLowerCase()===val.toLowerCase())p.account=val
       valid(p[key]==null||p[key]===''||(key==='kind'&&p.kind==='unknown')||p[key]===val,line+'帖子元数据冲突，请先核对')
@@ -142,10 +151,23 @@ export function importRows(original,rows){
     valid(p.published==null||p.published<=t,line+'发布时间晚于采集时间')
     let sample=indexed.get(p).get(t),hasData=false
     const extra=counterKeys.filter(k=>r[k]!=null)
-    if(c.source==='api')valid(extra.every(k=>['likes','comments','reposts'].includes(k))&&!r.comment,line+'本地接口不提供这些字段')
+    if(c.source==='api'){
+      const allowed={mastodon:['likes','comments','reposts'],tikhub:['reads','likes','comments','shares','saves',r.platform==='公众号'?'wow':'followers'],twittrapi:['views','likes','comments','reposts','quotes','bookmarks','followers'],xpoz:['impressions','likes','comments','reposts','quotes','bookmarks','followers']}[origin]
+      valid(extra.every(k=>allowed.includes(k))&&(!r.comment||origin!=='mastodon'&&c.features?.includes('comments')),line+'所选服务或计划不提供这些字段')
+      if(origin!=='mastodon'){
+        valid(r.followers==null||p.kind==='official'&&c.features?.includes('followers'),line+'未开启该官号的粉丝监测')
+        valid(r.platform!=='小红书'||r.reads==null||c.features?.includes('readings'),line+'未开启小红书独立阅读采集')
+      }
+    }
     valid(r.platform!=='公众号'||r.boost==null,line+'公众号不使用投流费，请核对费用')
     if(r.readAt)valid(r.platform==='小红书'&&r.reads!=null&&Date.parse(r.readAt)<=t&&Date.parse(r.readAt)>=Math.max(c.start,p.published??0),line+'阅读观测时间不合法')
-    if(extra.length){
+    if(c.source==='api'&&r.followers!=null&&extra.length===1){
+      const account=p.account||r.account
+      valid(account,line+'请填写官号名称')
+      const prev=c.followerSamples.find(s=>s.t===t&&s.platform===p.platform&&s.account===account)
+      if(!prev){c.followerSamples.push({t,platform:p.platform,account,n:r.followers,source:r.provider});added++;hasData=true}
+      else valid(prev.n===r.followers,line+'同一时间的粉丝记录矛盾')
+    }else if(extra.length){
       if(!sample){
         sample={t,source:r.provider||'csv'}
         indexed.get(p).set(t,sample);p.samples.push(sample);added++;hasData=true
@@ -175,8 +197,23 @@ export function importRows(original,rows){
 export function plan(c){
   valid(c.source==='api'&&!c.demo&&c.posts.length&&['active','waiting'].includes(status(c)),'请在有效的本地 API 活动中登记公开帖并启用计划')
   valid(c.posts.length<=1000&&c.posts.every(p=>windowStart(c,p)<c.end),'最多 1000 个任务，且须在监测截止前登记和发布')
-  return {version:1,id:c.id,name:c.name,source:'api',start:iso(c.start),end:iso(c.end),intervalMinutes:c.intervalMinutes,windowHours:c.windowHours,maxCalls:c.maxCalls,
-    posts:c.posts.map(p=>({url:p.url,registeredAt:iso(p.registered),publishedAt:p.published==null?null:iso(p.published)}))}
+  const legacy=c.platforms.length===1&&c.platforms[0]==='Mastodon'
+  valid(legacy||c.platforms.every(k=>['小红书','公众号','X'].includes(k)),'请将不同版本的采集计划分开创建')
+  const features=[...new Set(c.features||[])]
+  const xProvider=c.xProvider||'twittrapi'
+  valid(['twittrapi','xpoz'].includes(xProvider)&&features.every(k=>['comments','readings','followers'].includes(k)),'请核对采集选项')
+  const posts=c.posts.map(p=>{
+    const row={url:p.url,registeredAt:iso(p.registered),publishedAt:p.published==null?null:iso(p.published)}
+    if(legacy)return row
+    const official=p.kind==='official', track=official&&features.includes('followers')
+    const account=track&&p.platform==='X'?p.account.replace(/^@/,''):''
+    const userId=track&&p.platform==='小红书'?p.userId||'':''
+    if(track&&p.platform==='X')valid(/^[A-Za-z0-9_]{1,15}$/.test(account),'请在官方帖中填写 X 用户名')
+    if(track&&p.platform==='小红书')valid(/^[a-f0-9]{24}$/i.test(userId)&&p.account,'请补充小红书官号名称和主页 ID')
+    return {...row,official,account,userId}
+  })
+  return {version:legacy?1:2,id:c.id,name:c.name,source:'api',start:iso(c.start),end:iso(c.end),intervalMinutes:c.intervalMinutes,windowHours:c.windowHours,maxCalls:c.maxCalls,
+    ...legacy?{}:{features,xProvider},posts}
 }
 export function score(c,s){
   const active=Object.entries(c.weights).filter(([,w])=>w>0)
