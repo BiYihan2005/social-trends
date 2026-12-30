@@ -1,7 +1,7 @@
-"""POSIX CLI. No listener, no telemetry, no implicit credential loading."""
+"""Command line. No listener, no telemetry, no implicit credential loading."""
 
 import argparse
-import fcntl
+
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,8 @@ import sys
 import time
 from contextlib import closing, contextmanager
 
-from .adapter import InputError, Mastodon, iso
+from .adapter import InputError, Mastodon, SocialAdapter, iso
+from .database import open_database
 from .store import change, clock, connect, export_csv, import_plan, status, tick
 
 
@@ -21,6 +22,7 @@ class QuietParser(argparse.ArgumentParser):
 
 def parse(argv):
     parser = QuietParser(prog="python3 -m collector", description=__doc__)
+    parser.add_argument("--postgres",action="store_true",help="使用本人独立配置的 ST_DATABASE_URL")
     sub = parser.add_subparsers(dest="action", required=True)
     for name in ("init", "tick", "loop", "status"):
         sub.add_parser(name)
@@ -42,26 +44,31 @@ def directory():
         raise InputError("请在源码目录外指定独立的绝对路径")
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     details = home.stat()
-    if details.st_uid != os.getuid() or details.st_mode & 0o077:
+    if getattr(details,"st_file_attributes",0)&0x400 or (os.name!="nt" and (details.st_uid != os.getuid() or details.st_mode & 0o077)):
         raise InputError("数据目录仅允许当前用户访问，请检查所有者和 0700 权限")
     for file in (home / "data.sqlite3", home / "worker.lock"):
         if file.is_symlink():
             raise InputError("数据文件不可为符号链接")
         if file.exists():
             info = file.stat()
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_mode & 0o077 or info.st_nlink > 1):
+            if (not stat.S_ISREG(info.st_mode) or getattr(info,"st_file_attributes",0)&0x400
+                    or os.name!="nt" and (info.st_uid != os.getuid() or info.st_mode & 0o077) or info.st_nlink > 1):
                 raise InputError("数据文件类型、所有者或权限有误")
     return home
 
 
 @contextmanager
 def lock(home):
-    fd = os.open(home / "worker.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "a") as fp:
+    fd = os.open(home / "worker.lock", os.O_CREAT | os.O_RDWR | getattr(os,"O_NOFOLLOW",0), 0o600)
+    with os.fdopen(fd, "r+b") as fp:
         try:
-            fcntl.flock(fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if os.name=="nt":
+                import msvcrt
+                msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
             raise InputError("此目录已有采集进程运行") from None
         yield
 
@@ -69,7 +76,10 @@ def lock(home):
 def run(args):
     action = args.action
     home = directory()
-    with closing(connect(home / "data.sqlite3")) as db:
+    address=os.getenv("ST_DATABASE_URL") if args.postgres else None
+    if args.postgres and not address:
+        raise InputError("请为此进程单独设置 ST_DATABASE_URL")
+    with closing(open_database(home / "data.sqlite3",address)) as db:
         if action == "init":
             return "已初始化。尚未发送网络请求。"
         if action == "import":
@@ -82,11 +92,22 @@ def run(args):
         if action == "status":
             return status(db, clock())
         if action in ("tick", "loop"):
-            adapter = Mastodon(os.getenv("MASTODON_TOKEN"))
+            running = [r[0] for r in db.execute("SELECT post FROM jobs JOIN plans ON jobs.plan=plans.id "
+                                              "WHERE plans.state='running' AND jobs.active=1")]
+            providers = {post.split("|")[1] for post in running if "|" in post}
+            if providers:
+                own={p:os.getenv("ST_"+p.upper()+"_KEY") for p in providers}
+                if not any(own.values()):
+                    raise InputError("没有可用的专用密钥。请在桌面助手里填写，或为此进程设置需要的 ST_ 变量。")
+                adapter = SocialAdapter(own)
+            elif running:
+                adapter = Mastodon(os.getenv("MASTODON_TOKEN"))
+            else:
+                return "没有已启动的任务"
             with lock(home):
                 while True:
                     result = tick(db, adapter)
-                    if action == "tick" or result == "denied":
+                    if action == "tick" or not db.execute("SELECT 1 FROM plans WHERE state='running'").fetchone():
                         return result
                     time.sleep(2)
         if action in ("start", "resume", "pause", "end"):
@@ -100,15 +121,15 @@ def run(args):
             return json.dumps([{"request": i, "attemptedAt": iso(t), "post": p, "result": r}
                                for i, t, p, r in rows], indent=2)
         if action == "export":
-            if not 1 <= args.page <= 200:
-                raise InputError("请输入 1 至 200 的页码")
+            if not 1 <= args.page <= 1_000_000:
+                raise InputError("请输入 1 至 1000000 的页码")
             if args.output.resolve().is_relative_to(Path(__file__).resolve().parent.parent):
                 raise InputError("请导出至源码目录外的私有位置")
             with args.output.open("x", encoding="utf-8", newline="") as fp:
                 count = export_csv(db, args.id, fp, args.page)
             note = ""
-            if count == 5000 and args.page < 200:
-                note = f"本页已满，如有更多快照，请换一个文件名并附加 --page {args.page + 1}。"
+            if count > 0 and args.page < 1_000_000:
+                note = f"如有更多快照，请换一个文件名并附加 --page {args.page + 1}。"
             return f"第 {args.page} 页已导出 {count} 条快照。" + note
 
 
