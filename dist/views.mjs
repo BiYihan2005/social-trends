@@ -1,9 +1,18 @@
+import {hosted,account,cloudStatus} from './cloud.mjs'
 import {apiSteps} from './guide.mjs'
 import {spend,metrics,profiles,kinds,states,status,clock,fmt,money,label,score,costs,efficiency,series,summary,ranking,cohort,delta,latest,last,fans,windowEnd,windowStart,observations,iso} from './core.mjs'
 import {esc as h,icon,btn,small,actionIcon,empty,table,box,select,field,area,pick,palette,badge,hint,line,panel,date,human,flower,dot,spark,chart} from './ui.mjs'
-export const sources={csv:'我有 Excel 表格（导入 CSV）',api:'让电脑定时采集（用自己的 API）',mock:'先用虚构数据试一试'}
-export const flags=c=>c.source==='mock'?badge('Demo Data','demo'):badge(c.source==='api'?'自托管 API':'CSV 导入')
-export const stateBadge=c=>badge((c.source==='api'?'计划 · ':c.source==='csv'?'登记 · ':'')+states[status(c)],status(c)==='active'?'good':'')
+export const sources={
+  csv:'我有 Excel 表格（导入 CSV）',
+  ...hosted?{api:'网页自动采集'}:{portal:'网页自动采集（需团队工作区）',api:'本机采集（已有电脑助手）'},
+  mock:'体验 demo 示例'
+}
+export const cloudMode=c=>hosted&&c.source==='api'
+export const flags=c=>c.source==='mock'?badge('Demo Data','demo'):badge(cloudMode(c)?'网页自动采集':c.source==='api'?'本机采集':'CSV 导入')
+export function stateBadge(c){
+  if(cloudMode(c))return !c.cloud?badge('未启动'):badge(states[status(c)],status(c)==='active'?'good':'')
+  return badge((c.source==='api'?'计划 · ':c.source==='csv'?'登记 · ':'')+states[status(c)],status(c)==='active'?'good':'')
+}
 const postLink=p=>btn('post:'+p.id,label(p),'','link postlink')
 const detailLink=(i,title)=>btn('tab:'+i,title,'','link')
 const choose=(arr,active)=>`<div class="chips">${arr.map(([key,text])=>small(key,text,'',active===key?'selected':'')).join('')}</div>`
@@ -63,7 +72,7 @@ function coverage(c,ps,current,k){
 }
 export function overview(c,s){
   const ps=c.posts.filter(p=>p.platform===s.platform),current=cohort(c,ps),keys=available(ps,s.platform)
-  if(!ps.length)return box('开始监测',empty('这个平台还没有帖子，请先登记公开链接。')+`<div class="center">${btn('add','登记帖子','add','primary')}${c.source==='mock'?'':btn('import','导入 CSV','source')}</div>`)
+  if(!ps.length)return box('开始监测',empty('这个平台还没有帖子，请先登记公开链接。')+`<div class="center">${btn('add','登记帖子','add','primary')}${c.source==='mock'||cloudMode(c)?'':btn('import','导入 CSV','source')}</div>`)
   return cards(c,ps,current,keys)+`<div class="twocol">${trend(c,s,ps,keys)}${donut(ps)}</div>`+leaderboard(c,s,current,keys,true)+coverage(c,ps,current,keys[0])
 }
 export function postView(c,s){
@@ -100,10 +109,10 @@ export function discussion(c,s){
   return `<div class="twocol equal">${box('评论态度',['正向','中性','负向'].map((t,i)=>{
     const n=notes.filter(f=>f.tone===t).length
     return `<div class="bar">${t}<div><i style="width:${100*n/(notes.length||1)}%;background:${[palette[1],palette[0],palette[2]][i]}"></i></div>${n} 条</div>`
-  }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('关键词初筛，可多标签。反讽、否定需复核，仅代表导入样本。'),small('topic:全部','清除筛选'))}</div>`+
+  }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('关键词初筛，可多标签。反讽、否定需复核，仅代表收录的评论样本。'),small('topic:全部','清除筛选'))}</div>`+
     box('用户反馈 · '+(s.interest||'')+' '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
     (content.map(f=>`<article class="feedback"><div><div class="meta">${badge(f.tone,f.tone==='负向'?'warm':f.tone==='正向'?'good':'')} ${h(f.topics.join(' · '))} · ${human(f.t)} · ${f.reviewed?'已复核':'规则初筛'}</div>
-      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。评论数量和可读样本分开统计。')),small('aihelp','用 AI 整理留言')+small('comments','导出全部评论','download'))
+      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。评论数量和可读样本分开统计。')),small('aihelp','用 AI 整理评论')+small('comments','导出全部评论','download'))
 }
 export function effects(c,s){
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform),current=cohort(c,ps)
@@ -124,32 +133,50 @@ export function effects(c,s){
 
 
 export function tasks(c,s={}){
-  const isMock=c.source==='mock',isAPI=c.source==='api',ended=status(c)==='ended',paused=c.state==='paused'
+  const isMock=c.source==='mock',isAPI=c.source==='api',cloud=cloudMode(c)
+  const ended=status(c)==='ended',paused=c.state==='paused'
   const disabled=ended||paused?'disabled':''
-  const controls=`<div class="actions flow">${ended?'':small('pause',paused?'恢复活动':'暂停活动',paused?'play':'pause')+small('end','结束活动','stop')}
+  // The cloud status panel already offers start, pause, resume and settings.
+  const controls=cloud?`<div class="actions flow">${account.ready?small('sync','同步','sync'):''}${c.cloud&&!ended?small('end','结束活动','stop'):''}</div>`:
+    `<div class="actions flow">${ended?'':small('pause',paused?'恢复活动':'暂停活动',paused?'play':'pause')+small('end','结束活动','stop')}
     ${isMock?btn('refresh','模拟刷新','sync','primary small',disabled)+btn('fail','模拟限流','','small',disabled)+btn('retry','重试失败任务','','small',disabled||(!c.posts.some(p=>p.error)?'disabled':''))
       :small('import','导入 CSV','source')+(isAPI?btn('plan','下载采集计划','download','primary small',disabled):'')}
     ${s.home?actionIcon('config','活动设置','settings'):''}</div>`
-  const pct=Math.max(0,Math.min(100,(clock(c)-c.start)*100/(c.end-c.start)))
+  const now=clock(c),pct=Math.max(0,Math.min(100,(now-c.start)*100/(c.end-c.start)))
+  function taskState(p){
+    if(cloud&&!c.cloud)return '未启动'
+    if(ended||now>=windowEnd(c,p))return '已结束'
+    if(paused)return '已暂停'
+    if(cloud)return windowStart(c,p)>now?'等待采集':c.cloud.nextAt==null?'暂无后续计划':'跟踪期内'
+    if(isAPI)return '本地检查'
+    if(!isMock)return '手动导入'
+    return p.error||(windowStart(c,p)>now?'等待采集':c.calls>=c.maxCalls?'额度用尽':'就绪')
+  }
   const rows=c.posts.map(p=>[postLink(p),h(p.platform),human(p.published),human(p.registered),human(latest(p)?.t),p.samples.length,
-    h(ended||clock(c)>windowEnd(c,p)?'已结束':paused?'已暂停':isAPI?'本地检查':!isMock?'手动导入':p.error|| (windowStart(c,p)>clock(c)?'等待采集':c.calls>=c.maxCalls?'额度用尽':'就绪')),human(p.retryAt)])
-  return box('监测进度',`<div class="sectionline">${stateBadge(c)}<span>${date(c.start)} – ${date(c.end)} · ${pct.toFixed(1)}%</span></div><progress max="100" value="${pct}"></progress>
-    <div class="numbers">${[['采样周期',c.intervalMinutes+' 分钟'],['最新采集',human(newest(c.posts))],[isMock?'模拟调用 / 上限':isAPI?'本地调用上限':'实际 API 调用',isMock?c.calls+' / '+c.maxCalls:isAPI?c.maxCalls:'0'],['记录快照',fmt(c.posts.reduce((n,p)=>n+p.samples.length,0))]].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
-    hint(isMock?'使用独立模拟时钟，每次刷新推进一期。限流后按 1、2、4、8 期退避，可手动重试。每帖每次尝试都计入模拟上限。':
-      isAPI?'网页只管理计划。开始、暂停、结束、调整计划和查看实际调用量必须在本地执行，网页不会控制已导出的任务。':'仅接收已有数据。暂停或结束后仍可补录监测窗内的历史 CSV。'),controls)+
-    (isAPI?box('第一次自动采集怎么做？',apiHelp(),small('sources','查看接入说明')):'')+
-    box('帖子任务 · UTC',table(['帖子','平台','发布时间','登记时间','最近采集','快照','状态 / 原因','重试时间'],rows))+
+    h(taskState(p)),human(cloud?windowEnd(c,p):p.retryAt)])
+  const numbers=[['采样周期',c.intervalMinutes+' 分钟'],['最新采集 · UTC',human(cloud?c.cloud?.lastAt:newest(c.posts))],
+    cloud?['最近尝试 · UTC',human(c.cloud?.lastAttemptAt)]:[isMock?'模拟调用 / 上限':isAPI?'本地调用上限':'实际 API 调用',isMock?c.calls+' / '+c.maxCalls:isAPI?c.maxCalls:'0'],
+    ['记录快照',fmt(c.posts.reduce((n,p)=>n+p.samples.length,0))]]
+  const note=cloud?'进度按监测窗口的时间计算。同步只读取工作区的最新结果，不会额外调用数据服务。':
+    isMock?'使用独立模拟时钟，每次刷新推进一期。限流后按 1、2、4、8 期退避，可手动重试。每帖每次尝试都计入模拟上限。':
+    isAPI?'网页只管理计划。开始、暂停、结束、调整计划和查看实际调用量必须在本地执行，网页不会控制已导出的任务。':'仅接收已有数据。暂停或结束后仍可补录监测窗内的历史 CSV。'
+  return (cloud?cloudStatus(c):'')+
+    box('监测进度',`<div class="sectionline">${stateBadge(c)}<span>${date(c.start)} – ${date(c.end)} · ${pct.toFixed(1)}%</span></div><progress max="100" value="${pct}"></progress>
+    <div class="numbers">${numbers.map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+hint(note),controls)+
+    (isAPI&&!cloud?box('自动采集步骤',apiHelp(),small('sources','查看接入说明')):'')+
+    box('帖子任务 · UTC',table(['帖子','平台','发布时间','登记时间','最近采集','快照','状态 / 原因',cloud?'计划截止':'重试时间'],rows))+
     box('活动记录 · UTC',table(['时间','操作','详情'],c.log.map(r=>[human(r.at),h(r.action),h(r.detail)])))
 }
 export const apiHelp=apiSteps
 export function reportView(c){
   const {known,roi}=costs(c)
   return box('传播复盘报告',`<div class="paper"><div class="sectionline"><h2>${h(c.name)}</h2>${flags(c)}</div><p>${h(c.brief||c.topic||'暂无活动描述')}</p>
+  ${cloudMode(c)?line('网页自动采集',c.cloud?'已用 '+fmt(c.calls)+' / '+fmt(c.maxCalls)+' 次 · 上次成功 '+human(c.cloud.lastAt)+' UTC':'未启动'):''}
   ${line('监测窗口 · UTC',date(c.start)+' – '+date(c.end))}${line('已知费用 / 商业 ROI',money(known)+' / '+(roi==null?'暂无依据':fmt(roi)+'%'))}
   ${table(['平台','帖子','主要指标','最新一期','覆盖','待回应'],c.platforms.map(pl=>{
     const ps=c.posts.filter(p=>p.platform===pl),k=available(ps,pl)[0],r=summary(cohort(c,ps),k)
     return [h(pl),ps.length,metrics[k],fmt(r.n),r.count+'/'+ps.length,ps.flatMap(p=>p.feedback).filter(f=>f.flag&&!f.done).length]
   }))}<p>${h(c.note||'尚未填写团队复盘。可补充本次结论和下次行动。')}</p>${small('note','编辑复盘结论','edit')}</div>
   ${hint('完整报告含所有平台的分期趋势、样本覆盖、排行榜、成本、评论原文与任务记录。下载文件为明文，请仅在授权范围内分享。')}
-  <div class="actions flow">${btn('report','下载完整报告 · Markdown','download','primary')}${btn('csv','快照 CSV')}${btn('comments','评论 CSV')+btn('aihelp','AI 整理留言')}</div>`,small('preview','预览全文','posts'))
+  <div class="actions flow">${btn('report','下载完整报告 · Markdown','download','primary')}${btn('csv','快照 CSV')}${btn('comments','评论 CSV')+btn('aihelp','用 AI 整理评论')}</div>`,small('preview','预览全文','posts'))
 }
