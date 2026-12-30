@@ -1,4 +1,5 @@
 import { encode } from './csv.mjs'
+import { hosted } from './cloud.mjs'
 import { facts, fanRange } from './channels.mjs'
 import {
   spend, clock, cohort, costs, efficiency, fmt, iso, kinds, label, last, latest, windowEnd,
@@ -218,7 +219,15 @@ export function report(c) {
   const nSamples = c.posts.reduce((n, p) => n + p.samples.length, 0)
   const activeWeights = Object.entries(c.weights).filter(([, w]) => w > 0)
   const formula = activeWeights.map(([k, w]) => (metrics[k] ?? md(k)) + ' × ' + fmt(w)).join(' + ')
-  const source = simulated(c) ? 'Mock 模拟采集' : c.source === 'api' ? '本地 API 采集后导入' : 'CSV 文件导入'
+  const cloud = !simulated(c) && c.source === 'api' && (hosted || !!c.cloud)
+  const source = simulated(c) ? 'Mock 模拟采集' : cloud ? '网页自动采集' :
+    c.source === 'api' ? '本地 API 采集后导入' : 'CSV 文件导入'
+  const state = cloud && !c.cloud ? '未启动' : states[status(c)]
+  const usage = cloud && c.cloud ? [
+    '- 云端调用　' + c.calls + ' / ' + c.maxCalls + ' 次。本活动按预留请求次数计数，包含失败或中断的尝试。多个活动共用一次请求时，各活动分别计数，费用以服务商账单为准。',
+    '- 最近尝试　' + date(c.cloud.lastAttemptAt) + '，最近成功　' + date(c.cloud.lastAt),
+    '- 下次计划　' + date(status(c) === 'active' || status(c) === 'waiting' ? c.cloud.nextAt : null)
+  ] : []
   const lines = [
     '# ' + md(c.name) + ' · 传播复盘', '',
     simulated(c) ? '> Demo Data · 模拟数据。帖子、评论、费用及结果仅供体验，不代表真实商业成果。'
@@ -228,6 +237,7 @@ export function report(c) {
     '## 结果摘要', '',
     '已登记 ' + c.posts.length + ' 帖，获得 ' + nSamples + ' 个指标快照，收录 ' + items.length +
     ' 条评论样本。' + pending.length + ' 条待回复。' + (simulated(c) ? failures.length + ' 帖存在模拟采集错误。' :
+      cloud ? '网页自动采集' + state + '。' :
       c.source === 'api' ? '网页只接收已导入的结果，无法判断本机任务是否报错。' : ''), ''
   ]
   table(lines, ['平台', '最近采样批次', '本期覆盖', '可评分', '同平台最高分帖子'], groups.map(g => {
@@ -239,6 +249,9 @@ export function report(c) {
   if (!c.posts.length) lines.push('- 先登记首发与合作帖子，再按平台核对发布时间与同一时段的累计数。')
   if (missing) lines.push('- ' + missing + ' 帖暂无快照。核对登记时间和监测窗口，未采到的值保持未知。')
   if (failures.length) lines.push('- 先核实失败原因和剩余额度，再重试 ' + failures.map(ref).join('、') + '。')
+  if (cloud && c.cloud?.error) lines.push(c.cloud.error === 'exhausted' ?
+    '- 本期请求次数已用完。确需继续采集时，请核对费用并调整上限。' :
+    '- 部分采集任务未更新，请到「管理本期」检查任务状态及剩余次数。')
   if (unknown) lines.push('- ' + unknown + ' 帖的合作类型待确认。请向负责人核对，暂不归入自然传播。')
   if (info.missing) lines.push('- 请补齐 ' + info.missing + ' 帖的费用后再核算总投入。')
   if (info.roi == null) lines.push('- 商业回报证据不完整。核对销售归因、增量毛利与完整成本，再评估是否追加投入。')
@@ -253,9 +266,10 @@ export function report(c) {
     '- 主题　' + md(c.topic), '- 说明　' + md(c.brief), '- 官方账号　' + md(c.official),
     '- 关键词　' + md(c.keywords), '- 目标平台　' + c.platforms.map(md).join('、'),
     '- 活动周期　' + span(c.launch, c.finish), '- 监测窗口　' + span(c.start, c.end),
-    '- 来源　' + source, '- 页面状态　' + states[status(c)] + '，采样间隔 ' + c.intervalMinutes + ' 分钟',
+    '- 来源　' + source, '- 页面状态　' + state + '，采样间隔 ' + c.intervalMinutes + ' 分钟',
     '- 单帖跟踪　自发布起 ' + (c.windowHours ?? 48) + ' 小时，发布时间未知时暂按登记时间起算，最迟到活动监测截止。',
     simulated(c) ? '- 模拟调用　' + c.calls + ' / ' + c.maxCalls + '，未消耗第三方额度' :
+      cloud ? usage.join('\n') || '- 尚未启动，未发起采集请求。' :
       c.source === 'api' ? '- 本地调用上限　' + c.maxCalls + ' 次。实际调用量、任务状态和重试以本地采集器为准，网页没有同步权限。'
         : '- CSV 模式不发起 API 请求。', '',
     '## 分平台传播效果', '',
