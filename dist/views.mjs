@@ -1,37 +1,19 @@
-import {metrics,profiles,kinds,states,status,clock,fmt,money,label,score,costs,efficiency,series,summary,ranking,cohort,delta,latest,last,fans,windowStart,observations,iso} from './core.mjs'
+import {spend,metrics,profiles,kinds,states,status,clock,fmt,money,label,score,costs,efficiency,series,summary,ranking,cohort,delta,latest,last,fans,windowEnd,windowStart,observations,iso} from './core.mjs'
 import {esc as h,icon,btn,small,actionIcon,empty,table,box,select,field,area,pick,palette,badge,hint,line,panel,date,human,flower,dot,spark,chart} from './ui.mjs'
-export const tabs=['活动概览','帖子与账号','评论洞察','效果评估','采集任务','复盘报告']
 export const sources={mock:'Mock · 模拟数据',csv:'CSV · 本地导入',api:'API · 本地自托管'}
 export const flags=c=>c.source==='mock'?badge('Demo Data','demo'):badge(c.source==='api'?'自托管 API':'CSV 导入')
-const platformIcons={'小红书':['#f04453','小'],'X':['#191c25','X'],'B站':['#ed78a3','B'],'公众号':['#19b774','微'],'YouTube':['#da3135','Y'],Mastodon:['#615de6','M'],'微博':['#ec6a36','博']}
 export const stateBadge=c=>badge((c.source==='api'?'计划 · ':c.source==='csv'?'登记 · ':'')+states[status(c)],status(c)==='active'?'good':'')
 const postLink=p=>btn('post:'+p.id,label(p),'','link postlink')
 const detailLink=(i,title)=>btn('tab:'+i,title,'','link')
 const choose=(arr,active)=>`<div class="chips">${arr.map(([key,text])=>small(key,text,'',active===key?'selected':'')).join('')}</div>`
-const marker=k=>`<i aria-hidden="true" class="brandchip" style="background:${platformIcons[k]?.[0]||'#485a91'}">${h(platformIcons[k]?.[1]||k.slice(0,1))}</i>`
 const tag=kind=>`<span class="kind">${dot(palette[Object.keys(kinds).indexOf(kind)])}${h(kinds[kind])}</span>`
 export const available=(posts,platform)=>{
   const found=Object.keys(metrics).filter(k=>posts.some(p=>p.samples.some(s=>s[k]!=null)))
-  return found.length?found:(profiles[platform]||Object.keys(metrics))
+  const order={X:['impressions','reposts','quotes','comments','likes','bookmarks'],'公众号':['reads','shares','wow','likes','saves','comments'],'小红书':['saves','likes','comments','reads','shares'],'微博':['comments','reposts','likes','impressions']}[platform]||[]
+  return found.length?[...new Set([...order.filter(k=>found.includes(k)),...found])]:(profiles[platform]||Object.keys(metrics))
 }
 const options=keys=>Object.fromEntries(keys.map(k=>[k,metrics[k]]))
 const newest=posts=>posts.reduce((t,p)=>Math.max(t,latest(p)?.t||0),0)||null
-const activity=c=>`<div class="title-row"><div class="identity">${c.demo?flower:`<div class="tile">${icon('layers',25)}</div>`}<div><div class="name"><h1>${h(c.name)}</h1>${flags(c)}${stateBadge(c)}</div>
-<div class="subrow">${icon('cal',15)} ${date(c.launch)} – ${date(c.finish)}<b>·</b>${c.platforms.length} 个平台<b>·</b>${c.posts.length} 篇帖子</div></div></div>`
-export function shell(c,s,content){
-  const newBtn=btn('create','创建我的 Campaign','add',s.home?'':'primary')
-  return `<header><div class="wrap topline"><div class="cluster"><button class="wordmark ghost" data-act="home"><img alt="" src="mark.svg">Social Trends</button><i class="divider"></i><button class="ghost all" data-act="list">${icon('layers')}全部活动${icon('down',15)}</button></div>
-  <div class="cluster tools">${btn('sources','数据接入','source','ghost')}${btn('save','工作区','vault','ghost')}${actionIcon('help','使用指南','help')}</div></div></header>
-  <main class="wrap"><div class="hero">${activity(c)}
-    <div class="actions">${s.home?btn('enter','体验示例 Campaign','play','primary'):btn('config','活动设置','settings')}${newBtn}</div></div>
-    <nav>${tabs.map((t,i)=>btn('tab:'+i,t,'',s.tab===i?'current':'',s.tab===i?'aria-current="page"':'')).join('')}</nav></div>
-  ${s.tab<4?`<div class="toolbar"><div class="platforms">${c.platforms.map((k,i)=>`<button data-act="platform:${i}" class="${s.platform===k?'active':''}">${marker(k)}${h(k)}</button>`).join('')}</div>
-  <div class="actions"><span class="muted update">${c.source==='mock'?'模拟更新':'最近观测'} ${human(newest(c.posts.filter(p=>p.platform===s.platform)))} UTC</span>
-  ${c.source==='mock'?small('refresh','模拟刷新','sync'):small('import','导入 CSV','source')}${s.home?actionIcon('config','活动设置','settings'):''}</div></div>`:''}
-  <div class="stack">${content}</div>
-  <footer><span>${c.source==='mock'?'Demo Data · 全部账号、内容与指标均为虚构。':'本页只处理当前工作区的数据。'} 时间统一为 UTC。</span>
-  <div class="cluster">${c.demo?btn('reset','重置示例','','link'):''}${btn('save','加密保存工作区','vault','link')}</div></footer></main>`
-}
 function cards(c,posts,current,keys){
   const colors=[palette[0],palette[1],'#9663ed','#ee9456']
   return `<div class="kpis">${keys.slice(0,4).map((k,i)=>{
@@ -72,7 +54,7 @@ function leaderboard(c,s,posts,keys,short=false){
     fmt(score(c,latest(p))),...short?[]:[human(latest(p)?.t),small('editpost:'+p.id,'编辑')]
   ])
   return box(short?'热门帖子':'帖子表现',table(['排名','帖子','账号','内容类型',...(short?keys.slice(0,4):keys).map(k=>metrics[k]),'评分',...short?[]:['最近采集','操作']],rows),
-    `<div class="actions">${select('rank',rankOpt,s.rank,'aria-label="排行方式"')}${short?detailLink(1,'查看全部'):small('add','登记帖子','add','primary')}</div>`)
+    `<div class="actions">${select('rank',rankOpt,s.rank,'aria-label="排行方式"')}${short?detailLink(1,'查看全部'):c.state==='active'&&status(c)!=='ended'?small('add','登记帖子','add','primary'):''}</div>`)
 }
 function coverage(c,ps,current,k){
   const {count,from,to}=summary(current,k)
@@ -101,8 +83,8 @@ export function postDetails(c,s,p){
     line('分类与合作',kinds[p.kind]+' '+p.deal)+line('合作费用',money(p.cost))+line('投流时段',p.boostFrom?human(p.boostFrom)+' 至 '+human(p.boostTo):'未登记')+
     line('最近观测 · '+metrics[keys[0]],observations(p,keys[0],c)))+
     trend(c,s,[p],keys,true)+
-    table(['采集时间 UTC','来源',...keys.map(k=>metrics[k]),'粉丝',metrics[keys[0]]+'增量'],p.samples.map((v,i)=>[
-      human(v.t),h(v.source),...keys.map(k=>fmt(v[k])),fmt(v.followers),fmt(delta(p,i,keys[0],c))
+    table(['采集时间 UTC','来源',...p.platform==='小红书'?['阅读查询 UTC']:[],...keys.map(k=>metrics[k]),'粉丝',metrics[keys[0]]+'增量'],p.samples.map((v,i)=>[
+      human(v.t),h(v.source),...p.platform==='小红书'?[v.reads!=null?human(v.readAt??v.t):'—']:[],...keys.map(k=>fmt(v[k])),fmt(v.followers),fmt(delta(p,i,keys[0],c))
     ]).reverse())+hint('相邻时间偏差超过 20%、来源变化、回调或缺值均跳过增量。有至少 4 次基线时，高于近 8 个有效增量中位数的 3 倍且超过 10 才提示突增，排除投流重叠。')+
     `<div class="actions">${small('editpost:'+p.id,'编辑帖子','edit')}${small('postcomments:'+p.id,'查看评论','comments')}</div>`
 }
@@ -111,13 +93,14 @@ export function discussion(c,s){
   const topics=new Map()
   for(const f of notes)for(const t of f.topics)topics.set(t,(topics.get(t)||0)+1)
   const pending=notes.filter(f=>f.flag&&!f.done).length
-  const content=notes.filter(f=>(s.tone==='全部'||s.tone==='待回应'&&f.flag&&!f.done||s.tone===f.tone)&&(s.topic==='全部'||f.topics.includes(s.topic)))
+  const filter={'对比':/对比|相比/,'效果':/效果|准/,'速度':/快|慢|速度/,'提问':/吗|？|[?]/,'试用':/试用|体验|试了/,'价格':/价|收费|免费|套餐/,'隐私':/隐私|安全|本地/}
+  const content=notes.filter(f=>!s.interest||filter[s.interest]?.test(f.text)).filter(f=>(s.tone==='全部'||s.tone==='待回应'&&f.flag&&!f.done||s.tone===f.tone)&&(s.topic==='全部'||f.topics.includes(s.topic)))
     .sort((a,b)=>Number(b.flag&&!b.done)-Number(a.flag&&!a.done)||b.t-a.t)
   return `<div class="twocol equal">${box('评论态度',['正向','中性','负向'].map((t,i)=>{
     const n=notes.filter(f=>f.tone===t).length
     return `<div class="bar">${t}<div><i style="width:${100*n/(notes.length||1)}%;background:${[palette[1],palette[0],palette[2]][i]}"></i></div>${n} 条</div>`
   }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('关键词初筛，可多标签。反讽、否定需复核，仅代表导入样本。'),small('topic:全部','清除筛选'))}</div>`+
-    box('用户反馈 · '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
+    box('用户反馈 · '+(s.interest||'')+' '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
     (content.map(f=>`<article class="feedback"><div><div class="meta">${badge(f.tone,f.tone==='负向'?'warm':f.tone==='正向'?'good':'')} ${h(f.topics.join(' · '))} · ${human(f.t)} · ${f.reviewed?'已复核':'规则初筛'}</div>
       <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。评论数量和可读样本分开统计。')),small('comments','导出全部评论','download'))
 }
@@ -135,7 +118,7 @@ export function effects(c,s){
       return [v,sub.length,...keys.map(m=>{const a=summary(sub,m);return fmt(a.n)+' · '+a.count+'/'+sub.length})]
     })))+
     box('效果评分 · '+s.platform,hint(`单帖得分 = min(100, (${rule}) ÷ ${fmt(c.target)} × 100)。缺任一启用字段不评分。仅用于同平台当期比较，非商业收益。`)+
-      table(['排名','帖子','分类','费用','评分'],ranking(c,s.platform,'score',current).map(({p,n},i,list)=>[n==null?'—':list.findIndex(r=>r.n===n)+1,postLink(p),tag(p.kind),money(p.cost),fmt(n)])),small('rules','调整评分规则','settings','primary'))
+      table(['排名','帖子','分类','费用','评分'],ranking(c,s.platform,'score',current).map(({p,n},i,list)=>[n==null?'—':list.findIndex(r=>r.n===n)+1,postLink(p),tag(p.kind),money(spend(p)),fmt(n)])),small('rules','调整评分规则','settings','primary'))
 }
 
 
@@ -148,13 +131,13 @@ export function tasks(c,s={}){
     ${s.home?actionIcon('config','活动设置','settings'):''}</div>`
   const pct=Math.max(0,Math.min(100,(clock(c)-c.start)*100/(c.end-c.start)))
   const rows=c.posts.map(p=>[postLink(p),h(p.platform),human(p.published),human(p.registered),human(latest(p)?.t),p.samples.length,
-    h(ended?'已结束':paused?'已暂停':isAPI?'本地检查':!isMock?'手动导入':p.error|| (windowStart(c,p)>clock(c)?'等待采集':c.calls>=c.maxCalls?'额度用尽':'就绪')),human(p.retryAt)])
+    h(ended||clock(c)>windowEnd(c,p)?'已结束':paused?'已暂停':isAPI?'本地检查':!isMock?'手动导入':p.error|| (windowStart(c,p)>clock(c)?'等待采集':c.calls>=c.maxCalls?'额度用尽':'就绪')),human(p.retryAt)])
   return box('监测进度',`<div class="sectionline">${stateBadge(c)}<span>${date(c.start)} – ${date(c.end)} · ${pct.toFixed(1)}%</span></div><progress max="100" value="${pct}"></progress>
     <div class="numbers">${[['采样周期',c.intervalMinutes+' 分钟'],['最新采集',human(newest(c.posts))],[isMock?'模拟调用 / 上限':isAPI?'本地调用上限':'实际 API 调用',isMock?c.calls+' / '+c.maxCalls:isAPI?c.maxCalls:'0'],['记录快照',fmt(c.posts.reduce((n,p)=>n+p.samples.length,0))]].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
     hint(isMock?'使用独立模拟时钟，每次刷新推进一期。限流后按 1、2、4、8 期退避，可手动重试。每帖每次尝试都计入模拟上限。':
       isAPI?'网页只管理计划。开始、暂停、结束、调整计划和查看实际调用量必须在本地执行，网页不会控制已导出的任务。':'仅接收已有数据。暂停或结束后仍可补录监测窗内的历史 CSV。'),controls)+
     (isAPI?box('自托管采集',apiHelp(),small('sources','查看接入说明')):'')+
-    box('帖子任务 · UTC',table(['帖子','平台','发布时间','登记时间','最近采集','快照','状态 / 原因','重试时间'],rows),small('add','登记帖子','add'))+
+    box('帖子任务 · UTC',table(['帖子','平台','发布时间','登记时间','最近采集','快照','状态 / 原因','重试时间'],rows))+
     box('活动记录 · UTC',table(['时间','操作','详情'],c.log.map(r=>[human(r.at),h(r.action),h(r.detail)])))
 }
 export const apiHelp=()=>`<p>登记 mastodon.social 本地公开原帖，下载计划。仅在本机为采集进程配置只读应用令牌，按仓库内的采集器说明运行。</p><pre>python3 -m collector init
