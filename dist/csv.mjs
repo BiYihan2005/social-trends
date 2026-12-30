@@ -104,7 +104,11 @@ export function canonical(url, platform) {
 
 // Treat every cell as data. Quotes alone do not prevent spreadsheet formulas.
 const formula = /^(?:[\t\r\n]|[\s\p{Cf}]*[=+@\-＝＋＠－])/u
-export const looksSensitive = value=>/(?:\bbearer\s+\S{6,}|\b(?:api[_-]?key|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|password|authorization)\s*[:=]\s*\S+|\b(?:ghp_|github_pat_|sk-)[a-zA-Z0-9_-]{16,})/i.test(value)
+// Conservative paste guard for unlabelled, key-shaped strings in free text.
+// UUIDs are also legitimate post and comment identifiers, so treat them separately.
+const opaque = /(?:^|[^a-z0-9])(?=[A-Za-z0-9+/]{0,100}[A-Z])(?=[A-Za-z0-9+/]{0,100}[0-9])(?=[A-Za-z0-9+/]{0,100}[a-z])[A-Za-z0-9+/]{48,}={0,2}(?![a-zA-Z0-9])/
+const uuid = /\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\b/i
+export const looksSensitive = (value,key='')=>opaque.test(value)||(!['url','commentId','quick'].includes(key)&&uuid.test(value))||/(?:\bbearer\s+\S{6,}|\b(?:api[_-]?key|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|password|authorization)\s*[:=]\s*\S+|\b(?:ghp_|github_pat_|sk-)[a-zA-Z0-9_-]{16,})/i.test(value)
 function cell(value) {
   let text = String(value ?? '')
   if (typeof value === 'string' && formula.test(text)) text = "'" + text
@@ -160,7 +164,7 @@ function validate(header, row) {
     let value = row[index].trim()
     if (value.startsWith("'") && formula.test(value.slice(1))) value = value.slice(1)
     check(value.length <= (limits[key] ?? maxField), key + ' 字段过长')
-    check(!looksSensitive(value), '请移除凭据和授权信息')
+    check(!looksSensitive(value,key), '请移除凭据和授权信息')
     if (value) item[key] = value
   })
   for (const key of required) check(item[key], '缺少必填项 ' + key)
