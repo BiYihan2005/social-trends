@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from collector import __main__ as cli
-from collector.adapter import InputError, Mastodon, NoRedirect, instant, iso, reference
+from collector.adapter import InputError, Mastodon, NoRedirect, Reading, Result, SocialAdapter, instant, iso, reference
 from collector.store import change, connect, export_csv, import_plan, status, tick
 
 NOW = instant("2030-02-16T10:00:00.123Z")
@@ -32,6 +32,21 @@ def plan(**opts):
                 start=iso(NOW), end=iso(NOW + 7_200_000), intervalMinutes=5, maxCalls=100,
                 posts=[dict(url=url(), registeredAt=iso(NOW), publishedAt=None)])
     return {**body, **opts}
+
+
+def js(program, data):
+    prefix = """
+        import fs from 'node:fs'
+        import {campaign, register, plan, importRows} from './core.mjs'
+        import {parse} from './csv.mjs'
+        const input = JSON.parse(fs.readFileSync(0, "utf8"))
+        Date.now = () => input.now
+    """
+    return json.loads(subprocess.check_output(
+        [shutil.which("node"), "--input-type=module", "-e", prefix + program],
+        input=json.dumps({"now": NOW, **data}), text=True,
+        cwd=Path(__file__).resolve().parents[1] / "dist", env={"PATH": os.environ["PATH"]}
+    ))
 
 
 def response(post=POST, **opts):
@@ -105,19 +120,6 @@ class SchedulerTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "跨语言契约测试另需 Node.js 20+")
     def test_browser_plan_and_csv_roundtrip(self):
-        def js(program, data):
-            prefix = """
-                import fs from 'node:fs'
-                import {campaign, register, plan, importRows} from './core.mjs'
-                import {parse} from './csv.mjs'
-                const input = JSON.parse(fs.readFileSync(0, "utf8"))
-                Date.now = () => input.now
-            """
-            return json.loads(subprocess.check_output(
-                [shutil.which("node"), "--input-type=module", "-e", prefix + program],
-                input=json.dumps({"now": NOW, **data}), text=True,
-                cwd=Path(__file__).resolve().parents[1] / "dist", env={"PATH": os.environ["PATH"]}
-            ))
         web = js("""
             const c = campaign({name:"Fixture", source:"api", platforms:["Mastodon"]})
             register(c, {platform:"Mastodon", url:input.url})
@@ -295,10 +297,338 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(self.report()["plans"][0]["state"], "exhausted")
 
 
+def social_post(platform="x", suffix="9", **fields):
+    links = {
+        "x": "https://x.com/i/status/" + suffix * 19,
+        "red": "https://www.xiaohongshu.com/explore/" + suffix * 24,
+        "wx": "https://mp.weixin.qq.com/s/fictional_fixture_article_" + suffix
+    }
+    return {"url": links[platform], "account": "demo_fixture", "official": True,
+            "userId": "f" * 24 if platform == "red" else "",
+            "registeredAt": iso(NOW), "publishedAt": None, **fields}
+
+
+def social_plan(*posts, **fields):
+    data = dict(version=2, windowHours=1, xProvider="twittrapi", features=[],
+                posts=list(posts or [social_post()]))
+    return plan(**{**data, **fields})
+
+
+class FixtureAdapter:
+    """Contract fixture. No HTTP transport or tokens."""
+    def __init__(self):
+        self.providers = {"xpoz", "twittrapi", "tikhub"}
+        self.calls = []
+        self.override = {}
+
+    def ready(self, post):
+        return post.split("|")[1] in self.providers
+
+    def fetch(self, post, now, *, url):
+        self.calls.append((post, now, url))
+        resource, provider, task = post.split("|")
+        platform = resource.split(":")[0]
+        if (provider, task) in self.override:
+            return self.override[(provider, task)]
+        if task == "followers":
+            reading = Reading(provider=provider, account="opaque", metrics={"followers": 10})
+        elif task == "readings":
+            reading = Reading(provider=provider, metrics={"reads": 321})
+        elif task == "comments":
+            reading = Reading(provider=provider, comments=({"id": "cx", "text": "=2+2"},))
+        else:
+            counters = {
+                "x": {"views" if provider == "twittrapi" else "impressions": 900, "quotes": 4,
+                      "bookmarks": 7, "reposts": 1},
+                "red": {"shares": 1, "saves": 7},
+                "wx": {"reads": 56, "shares": 8, "wow": 3, "saves": 9}
+            }
+            reading = Reading(provider=provider, likes=0, replies=4, metrics=counters[platform],
+                              title="＝测试", published=None)
+        return Result("ok", reading)
+
+
+class SocialSchedulingTests(unittest.TestCase):
+    def setUp(self):
+        self.db = connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.at = NOW
+        self.adapter = FixtureAdapter()
+
+    def start(self, plan):
+        pid = import_plan(self.db, plan, self.at)
+        change(self.db, "start", pid, self.at)
+        return pid
+
+    def run_one(self, pid=None):
+        result = tick(self.db, self.adapter, lambda: self.at, only_plan=pid)
+        self.at += 2_000
+        return result
+
+    def drain(self, pid=None):
+        for _ in range(30):
+            result = self.run_one(pid)
+            if result == "idle":
+                return
+            self.assertEqual(result, "ok")
+        self.fail("dispatch loop did not stop")
+
+    def state(self, pid):
+        return next(p for p in json.loads(status(self.db, self.at))["plans"] if p["id"] == pid)
+
+    def rows(self, pid, page=1):
+        out = io.StringIO()
+        count = export_csv(self.db, pid, out, page)
+        self.assertLessEqual(len(out.getvalue().encode()), 2 * 1024 * 1024)
+        out.seek(0)
+        items = list(csv.DictReader(out))
+        self.assertEqual(count, len(items))
+        return items
+
+    @unittest.skipUnless(shutil.which("node"), "跨语言契约测试另需 Node.js 20+")
+    def test_v2_web_plan_to_scheduler_and_csv_back_to_web(self):
+        items = [dict(social_post(key), platform=label, kind="official", title="已录入标题")
+                 for key, label in [("x", "X"), ("red", "小红书"), ("wx", "公众号")]]
+        for provider in ("twittrapi", "xpoz"):
+            with self.subTest(provider=provider):
+                web = js("""
+                    const c=campaign({name:'Fixture',source:'api',platforms:['X','小红书','公众号'],
+                      features:['readings','followers','comments'],xProvider:input.provider})
+                    for(const post of input.items) register(c,post)
+                    console.log(JSON.stringify({c,plan:plan(c)}))
+                """, {"now": self.at, "provider": provider, "items": items})
+                self.assertEqual(web["plan"]["version"], 2)
+                pid = self.start(web["plan"])
+                self.drain(pid)
+                out = io.StringIO()
+                self.assertEqual(export_csv(self.db, pid, out), 9)
+                restored = js("""
+                    const rows = parse(input.csv)
+                    const {c} = importRows(input.c,rows)
+                    console.log(JSON.stringify(importRows(c,rows).c))
+                """, {"csv": out.getvalue(), "now": self.at, "c": web["c"]})
+                self.assertEqual(len(restored["posts"]), 3)
+                x, red, wx = restored["posts"]
+                for p in restored["posts"]:
+                    self.assertEqual(p["title"], "已录入标题")
+                    self.assertEqual(p["account"], "demo_fixture")
+                    self.assertEqual([note["text"] for note in p["feedback"]], ["=2+2"])
+                self.assertEqual(len(x["samples"]), 1)
+                self.assertEqual(x["samples"][0]["source"], provider)
+                self.assertEqual(x["samples"][0]["views" if provider == "twittrapi"
+                                                else "impressions"], 900)
+                self.assertEqual(len(red["samples"]), 2)
+                self.assertEqual(red["samples"][1]["reads"], 321)
+                self.assertEqual(red["samples"][1]["readAt"], red["samples"][1]["t"])
+                self.assertNotIn("reads", red["samples"][0])
+                self.assertEqual(wx["samples"][0]["wow"], 3)
+                self.assertEqual(sorted((r["platform"], r["n"]) for r in restored["followerSamples"]),
+                                 [("X", 10), ("小红书", 10)])
+
+    def test_real_adapter_parsers_use_fake_transport_only(self):
+        pid = self.start(social_plan(social_post(), social_post("wx"), xProvider="xpoz"))
+        def fixture(request):
+            if request.method == "GET":
+                body = {"results": [{"id": "9" * 19, "impressionCount": 900}]}
+            else:
+                body = {"code": 200, "data": {"read_num": 600, "like_count": 0}}
+            return 200, {}, json.dumps(body).encode()
+        self.adapter = SocialAdapter({"xpoz": TOKEN, "tikhub": TOKEN}, transport=fixture)
+        self.drain()
+        rows = {row["platform"]: row for row in self.rows(pid)}
+        self.assertEqual(rows["公众号"]["reads"], "600")
+        self.assertEqual(rows["公众号"]["likes"], "0")
+        self.assertEqual(rows["X"]["impressions"], "900")
+        self.assertEqual(rows["X"]["views"], "")
+        self.assertNotIn(TOKEN, "\n".join(self.db.iterdump()))
+
+    def test_strict_plan_contract_and_duplicate_id(self):
+        for patch in (dict(xProvider="mock"), dict(features=["comments", "comments"]),
+                      dict(features=["extra"]), dict(posts=[social_post(official=1)]),
+                      dict(posts=[social_post(apiKey=TOKEN)]), dict(token=TOKEN),
+                      dict(posts=[social_post(), social_post()]),
+                      dict(posts=[social_post(), social_post(url=url())]),
+                      dict(features=["followers"], posts=[social_post("red", userId="")] ),
+                      dict(posts=[social_post(account="Bearer " + TOKEN)])):
+            with self.assertRaises(InputError):
+                self.start(social_plan(**patch))
+        self.assertNotIn(TOKEN, "\n".join(self.db.iterdump()))
+
+    def test_plan_scoped_claim_recipients_and_denial(self):
+        first = self.start(social_plan(social_post("red"), social_post()))
+        second = self.start(social_plan())
+        third = self.start(social_plan())
+        self.assertEqual(self.run_one("missing"), "idle")
+        self.assertEqual(self.run_one(second), "ok")
+        self.assertEqual([self.state(pid)["calls"] for pid in (first, second, third)], [0, 1, 0])
+        self.assertEqual(self.rows(first), [])
+        self.assertEqual(self.rows(third), [])
+        self.assertEqual(self.rows(second)[0]["platform"], "X")
+        self.adapter.override["twittrapi", "stats"] = Result("denied")
+        self.assertEqual(self.run_one(third), "denied")
+        self.assertEqual(self.state(third)["state"], "paused")
+        self.assertEqual(self.state(second)["state"], "running")
+        self.assertTrue(all(job["last"] is None for job in self.state(first)["jobs"]))
+
+    def test_missing_credential_does_not_consume_calls_or_stall(self):
+        pid = self.start(social_plan(social_post("red"), social_post()))
+        self.adapter.providers = {"twittrapi"}
+        self.drain()
+        self.assertEqual(self.state(pid)["calls"], 1)
+        self.assertEqual(self.rows(pid)[0]["provider"], "twittrapi")
+        self.assertIn("missing_credential", [x["last"] for x in self.state(pid)["jobs"]])
+        self.adapter.providers.add("tikhub")
+        self.drain()
+        self.assertEqual(self.state(pid)["calls"], 2)
+        self.assertEqual(self.rows(pid)[1]["provider"], "tikhub")
+
+    def test_quota_cooldown_and_auth_failures_are_per_provider(self):
+        pid = self.start(social_plan(social_post("red"), social_post("wx"), social_post()))
+        self.adapter.override["tikhub", "stats"] = Result("rate_limit")
+        self.assertEqual(self.run_one(), "rate_limit")
+        self.assertEqual(self.run_one(), "ok")
+        self.assertEqual(self.rows(pid)[0]["platform"], "X")
+        self.assertEqual(self.run_one(), "idle")
+        self.at = NOW + 60_000
+        self.adapter.override["tikhub", "stats"] = Result("denied")
+        self.assertEqual(self.run_one(), "denied")
+        self.assertEqual(self.state(pid)["state"], "running")
+        self.assertEqual(self.run_one(), "idle")
+        self.at += 300_000
+        self.assertEqual(self.run_one(), "ok")
+        self.assertEqual(len(self.rows(pid)), 2)
+
+    def test_account_and_post_requests_merged_across_plans(self):
+        a, b = social_post(), social_post(suffix="8")
+        first = self.start(social_plan(a, b, features=["followers"]))
+        second = self.start(social_plan(a, features=["followers"]))
+        self.drain()
+        self.assertEqual(len(self.adapter.calls), 3)
+        self.assertEqual(self.state(first)["calls"], 3)
+        self.assertEqual(self.state(second)["calls"], 2)
+        for pid in (first, second):
+            observations = [x for x in self.rows(pid) if x["followers"]]
+            self.assertEqual(len(observations), 1)
+            self.assertEqual(observations[0]["account"], "")
+            self.assertEqual(observations[0]["followers"], "10")
+            self.assertEqual(observations[0]["url"], a["url"])
+
+    def test_new_publication_time_closes_all_related_jobs(self):
+        pid = self.start(social_plan(social_post("red"), features=["readings","followers","comments"]))
+        self.adapter.override["tikhub", "stats"] = Result("ok", Reading(
+            provider="tikhub", published=NOW - 3_600_000, likes=10))
+        self.assertEqual(self.run_one(), "ok")
+        self.assertEqual(self.run_one(), "idle")
+        self.assertTrue(all(job["windowClosed"] for job in self.state(pid)["jobs"]))
+        self.assertEqual(self.rows(pid), [])
+        self.assertEqual(self.state(pid)["calls"], 1)
+
+    def test_no_data_waits_normal_interval_without_fabricating_zero(self):
+        pid = self.start(social_plan(social_post("red"), features=["readings"]))
+        self.adapter.override["tikhub", "readings"] = Result("no_data")
+        self.assertEqual(self.run_one(), "ok")
+        self.assertEqual(self.run_one(), "no_data")
+        self.at += 120_000
+        self.assertEqual(self.run_one(), "idle")
+        self.assertEqual(self.rows(pid)[0]["reads"], "")
+        self.at = NOW + 302_000
+        self.adapter.override.clear()
+        self.drain()
+        reading = self.rows(pid)[-1]
+        self.assertEqual(reading["reads"], "321")
+        self.assertEqual(reading["readAt"], reading["collectedAt"])
+        self.assertEqual(reading["likes"], "")
+
+    def test_provider_counters_formula_and_comment_dedup(self):
+        pid = self.start(social_plan(features=["comments"]))
+        alt = self.start(social_plan(xProvider="xpoz"))
+        self.drain()
+        self.at += 300_000
+        self.drain()
+        stats, note, _ = self.rows(pid)
+        self.assertEqual((stats["views"], stats["impressions"], stats["likes"]), ("900", "", "0"))
+        self.assertEqual(stats["title"], "'＝测试")
+        self.assertEqual(stats["publishedAt"], "")
+        self.assertEqual(note["comment"], "'=2+2")
+        self.assertEqual(note["commentId"], "cx")
+        self.assertEqual(self.rows(alt)[0]["impressions"], "900")
+        self.assertEqual(self.rows(alt)[0]["views"], "")
+        self.assertEqual(len(self.adapter.calls), 6)
+
+    def test_reject_sensitive_payload_before_persistence(self):
+        pid = self.start(social_plan(features=["comments"]))
+        self.adapter.override["twittrapi", "stats"] = Result("ok", Reading(
+            provider="twittrapi", likes=17, title="Bearer " + TOKEN))
+        self.adapter.override["twittrapi", "comments"] = Result("ok", Reading(
+            provider="twittrapi", comments=({"text": "safe"}, {"text": "API_KEY=" + TOKEN})))
+        self.assertEqual(self.run_one(), "invalid_payload")
+        self.assertEqual(self.run_one(), "invalid_payload")
+        self.assertNotIn(TOKEN, "\n".join(self.db.iterdump()))
+        self.assertEqual(self.rows(pid), [])
+
+    def test_utf8_export_paginates_without_truncation(self):
+        pid = self.start(social_plan(features=["comments"]))
+        self.adapter.override["twittrapi", "comments"] = Result("ok", Reading(
+            provider="twittrapi", comments=tuple({"id": str(i), "text": "甲" * 4096}
+                                                for i in range(180))))
+        self.drain()
+        a, b = self.rows(pid), self.rows(pid, 2)
+        self.assertTrue(a and b)
+        self.assertEqual(len(a) + len(b), 181)
+        self.assertEqual(len({x["commentId"] for x in a + b}), 181)
+        self.assertEqual(self.rows(pid, 3), [])
+
+
+class DatabaseAndTransportTests(unittest.TestCase):
+    def test_remote_requires_tls_and_session_mode(self):
+        from collector.database import _options
+        from unittest.mock import patch
+        # Synthetic, parse only. Never open a network connection.
+        uri = "postgresql" + "://" + "reader:only%40tests@db.example:5432/campaign"
+        with patch.dict("os.environ", {}, clear=True):
+            options = _options(uri)
+            self.assertEqual(options["sslmode"], "verify-full")
+            self.assertEqual(options["sslrootcert"], "system")
+            self.assertEqual(options["password"], "only@tests")
+        for invalid in (uri + "?sslmode=disable", uri.replace("5432", "6543"),
+                        uri + "?options=bad", uri + "#extra", uri.replace("reader:", "")):
+            with self.assertRaises(InputError) as error:
+                _options(invalid)
+            self.assertNotIn("only", str(error.exception))
+
+    def test_each_key_goes_only_to_its_own_host_without_redirects(self):
+        keys = {name: "sample-for-tests-" + name for name in ("twittrapi","xpoz","tikhub")}
+        seen = []
+        def stub(request):
+            seen.append(request)
+            return 302, {"Location":"https://redirect.example"}, b""
+        client = SocialAdapter(keys, transport=stub)
+        for provider, url, host in (
+                ("twittrapi","https://x.com/i/status/123","api.twittrapi.com"),
+                ("xpoz","https://x.com/i/status/123","api.xpoz.ai"),
+                ("tikhub","https://mp.weixin.qq.com/s/example","api.tikhub.io")):
+            job = reference(url)[1]+"|"+provider+"|stats"
+            self.assertEqual(client.fetch(job, 0, url).code, "rejected")
+            self.assertEqual(len(seen), 1)
+            req = seen.pop()
+            self.assertEqual(req.host, host)
+            self.assertNotIn(keys[provider], req.full_url)
+            self.assertEqual(len(req.unredirected_hdrs), 1)
+            auth = next(iter(req.unredirected_hdrs.values()))
+            self.assertEqual(auth, ("" if provider=="twittrapi" else "Bearer ") + keys[provider])
+
+    def test_no_credential_no_request(self):
+        def unexpected(*args):
+            self.fail("No transport allowed")
+        result = SocialAdapter({}, transport=unexpected).fetch(
+            "x:123|xpoz|stats", 0, "https://x.com/i/status/123")
+        self.assertEqual(result.code, "missing_credential")
+
+
 class CLIWorkflow(unittest.TestCase):
     def test_private_directory_process_lock_and_command_flow(self):
         with patch("urllib.request.build_opener"), tempfile.TemporaryDirectory() as folder, patch.dict(
-            os.environ, {"SOCIAL_TRENDS_HOME": folder, "MASTODON_TOKEN": TOKEN}
+            os.environ, {"SOCIAL_TRENDS_HOME": folder, "MASTODON_TOKEN": TOKEN}, clear=True
         ), patch("collector.__main__.clock", lambda: NOW):
             home = Path(folder)
             source, dest = home / "plan.json", home / "out.csv"
