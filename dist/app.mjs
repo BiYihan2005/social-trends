@@ -56,7 +56,7 @@ function notify(message){
   clearTimeout(timer);timer=setTimeout(()=>toast.className='',3600)
 }
 function showError(e){
-  const msg=e.constructor===Error?e.message:e.name==='QuotaExceededError'?'本机空间不足，请先导出文件。':'操作未完成，请检查输入和本机权限。'
+  const msg=e.constructor===Error?e.message:e.name==='QuotaExceededError'?'浏览器存储空间不足。请先导出数据，别关闭页面。':'操作未完成。请核对填写的内容和浏览器权限。'
   const error=dialog.querySelector('[role=alert]')
   if(dialog.open&&error)error.textContent=msg
   else notify(msg)
@@ -79,7 +79,7 @@ function show(title,content,submit='',callback=null,wide=false,credentialForm=fa
     submitButton.disabled=true
     try{
       for(const [key,value] of data){
-        if(!credentialForm&&typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value,key),'请先移除凭据和授权信息。')
+        if(!credentialForm&&typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value,key),'请删掉内容里的密码、密钥或带有登录信息的链接。')
       }
       const result=await callback(data)
       if(dialog.contains(form)){
@@ -133,13 +133,13 @@ function edit(create,initial){
   show(create?'创建我的 Campaign':'活动设置',configFields(model,create),create?'创建活动':'保存设置',fd=>{
     if(create&&fd.get('source')==='portal')return portal.menu()
     const next=readCampaign(structuredClone(model),fd,create)
-    valid(!campaigns.some(item=>item.id!==next.id&&item.name.toLowerCase()===next.name.toLowerCase()),'宣发主题已存在，请换一个名称')
+    valid(!campaigns.some(item=>item.id!==next.id&&item.name.toLowerCase()===next.name.toLowerCase()),'已有同名活动，请换个活动名称。')
     if(next.cloud)return portal.start(next)
     if(create){campaigns.push(next);c=next;dirty=true;resetView()}
     else{update(next);if(!c.platforms.includes(s.platform))resetView()}
-    if(hosted&&next.source==='api')return '活动草稿已创建。添加帖子后请确认开始采集。'
-    if(hosted)return '这类活动仅在本页保留，请在退出前导出。'
-    return create?'活动已创建。关闭或刷新前，请在工作区加密保存。':'已更新本活动的设置'
+    if(hosted&&next.source==='api')return '活动还是草稿。添加帖子后，点「开始采集」并确认。'
+    if(hosted)return '这类活动只留在当前页面。刷新、关闭或退出前请先导出。'
+    return create?'活动已创建。关页或刷新前，请点右上角的小锁加密保存。':'设置已更新。关页前请记得加密保存。'
   },true)
   const select=dialog.querySelector('[name=source]')
   function changeSource(){
@@ -153,10 +153,10 @@ function edit(create,initial){
     const primary=dialog.querySelector('[type=submit]')
     if(create)primary.textContent=portalOnly?'查看开通步骤':'创建活动'
     dialog.querySelector('#sourcehint').textContent={
-      portal:'公开站只演示，真实采集需要团队专属网址。无需在这里填写活动名或密钥。',
-      api:hosted?'先登记帖子，再确认启动。按服务商账单计费，任务会在关页后继续。':'网页只做计划。密钥稍后在你电脑上的助手里填写，点确认前不会产生费用。',
-      mock:'使用 demo 示例练习。每点一次模拟刷新，时间就往前走一轮。',
-      csv:'建好后再选文件。不用开通服务，首次导入时可按表格日期调整监测时间。'
+      portal:'这里是公开体验站。请到团队专属网址登录。还没开通？点「查看开通步骤」，这里不用填活动名或密钥。',
+      api:hosted?'想定时查看帖子，先建活动并添加原帖链接。确认开始后才会查询，服务商可能收费。关掉网页也会继续。':'先在网页添加帖子、下载采集计划。密钥只填在电脑助手里，确认采集后才会查询。',
+      mock:'新建一个空白的 demo 示例。添加模拟帖子后，点「模拟刷新」看下一次记录，不会扣费。',
+      csv:'有 Excel 投放表就选这项。先创建活动，再选文件。首次导入可按表格日期扩展监测时间，无需付费。'
     }[source]
     const apiFields=dialog.querySelector('#apiFields')
     apiFields.hidden=!api
@@ -180,8 +180,8 @@ function edit(create,initial){
 function editPost(id,quick){
   const copy=structuredClone(c),p=copy.posts.find(p=>p.id===id)
   show(id?'编辑帖子':'添加帖子',fieldsPost(c,s.platform,p),'保存帖子',fd=>{
-    valid(copy.state!=='ended'||p,'活动已结束，不能新增监测任务')
-    if(!p){const pl=detect(fd.get('url'));valid(!pl||pl===fd.get('platform'),'链接与所选平台不一致，请先核对平台设置')}
+    valid(copy.state!=='ended'||p,'活动已结束。要跟踪新帖子，请另建活动。')
+    if(!p){const pl=detect(fd.get('url'));valid(!pl||pl===fd.get('platform'),'链接和所选平台不一致。请检查帖子链接，或改选对应平台。')}
     readPost(copy,p,fd);validate(copy)
     if(c.cloud)return portal.start(copy)
     update(copy)
@@ -198,48 +198,48 @@ function download(name,data,type='text/csv'){
   a.href=href;a.click();setTimeout(()=>URL.revokeObjectURL(href),15000)
 }
 function list(){
-  show('全部活动',campaigns.map(item=>`<button class="project" data-act="open:${item.id}"><span>${h(item.name)}<small>${item.platforms.length} 个平台 · ${item.posts.length} 篇帖子 · ${item.source==='mock'?item.calls+' 次模拟调用':item.source==='api'?hosted?(item.cloud?'网页自动采集':'未启动的草稿'):'本地 API 计划':'CSV 导入'}</small></span>${flags(item)}${stateBadge(item)}</button>`).join('')+
-    `<div class="actions flow">${btn('create','创建我的 Campaign','add','primary')}${btn('save','工作区','vault')}</div>`+hint('示例始终单独运行。自建活动默认保存在内存，关页前请加密保存。'))
+  show('全部活动',campaigns.map(item=>`<button class="project" data-act="open:${item.id}"><span>${h(item.name)}<small>${item.platforms.length} 个平台 · ${item.posts.length} 篇帖子 · ${item.source==='mock'?item.calls+' 次模拟查询':item.source==='api'?hosted?(item.cloud?'网页自动采集':'草稿，尚未开始采集'):'电脑助手采集计划':'CSV 导入'}</small></span>${flags(item)}${stateBadge(item)}</button>`).join('')+
+    `<div class="actions flow">${btn('create','创建我的 Campaign','add','primary')}${btn('save','工作区','vault')}</div>`+hint('demo 示例与自己的活动分开。只有已启动的网页采集活动会自动保存，其余活动关页前请先保存或导出。'))
 }
 function workspace(){
   if(hosted)return portal.menu()
   const existing=vault.saved()
   const canSave=(!existing||revision===existing)&&campaigns.length>1
-  show('本地工作区',`<p>${campaigns.length-1} 个自建活动 · ${dirty?'有未保存的更改':'当前无未保存更改'}</p>`+
-    hint('默认只在当前页面处理。手动保存会将所有自建活动加密存入此浏览器，内置示例不写入。口令遗失无法找回，离开共享设备前请锁定。')+
-    `<div class="actions flow">${canSave?btn('seal',existing?'更新加密存档':'加密保存','vault','primary'):''}${existing?btn('unlock','解锁本机存档'):''}${campaigns.length>1?btn('lock','锁定并清空会话'):''}${existing?btn('erase','删除本机存档','','danger'):''}</div>`+
-    (existing&&!canSave?hint('本机已有存档，需先解锁才能更新。只在自己的浏览器配置文件上使用。'):'')+
-    hint('下载的报告和 CSV 为明文，需自行妥善保管。'))
+  show('本地工作区',`<p>${campaigns.length-1} 个自建活动 · ${dirty?'有未保存的更改':'没有待保存的改动'}</p>`+
+    hint('点「加密保存」后，自己建的活动会保存在这台设备的这个浏览器里。不含内置示例。下次用同一浏览器和口令解锁。口令无法找回，共用设备上离开前请锁定。')+
+    `<div class="actions flow">${canSave?btn('seal',existing?'更新加密存档':'加密保存','vault','primary'):''}${existing?btn('unlock','解锁本机存档'):''}${campaigns.length>1?btn('lock','锁定并清空本页'):''}${existing?btn('erase','删除本机存档','','danger'):''}</div>`+
+    (existing&&!canSave?hint('这里已有一份加密存档。请先导出页面上未保存的数据，再点「解锁本机存档」查看或更新。'):'')+
+    hint('下载的报告和表格没有加密，请妥善保管。'))
 }
 function password(op){
   const save=op==='seal',erase=op==='erase',previous=vault.saved()
   const title=save?'保存加密存档':erase?'删除加密存档':'解锁工作区'
-  show(title,field('工作区口令（至少 12 个字符）','pass','','password','required minlength="12" autocomplete="off"',true)+
+  show(title,field('本机存档口令（至少 12 个字符）','pass','','password','required minlength="12" autocomplete="off"',true)+
     (save&&!previous?field('再输入一次','again','','password','required autocomplete="off"',true):'')+
-    hint(save?'保存当前自建活动，覆盖之前的本机版本。请勿使用任何 API 密钥。':erase?'永久移除本机加密存档，当前会话不会清空。':'将用存档替换当前页面内全部自建活动。请确认已导出未保存数据。'),title,async fd=>{
+    hint(save?'保存全部自建活动，并替换之前的本机存档。请使用独立口令，不要用数据服务密钥。':erase?'这会永久删除本机存档，当前页面上的活动仍会保留。':'解锁后，存档会替换本页所有自建活动。请先导出还没保存的数据。'),title,async fd=>{
     const pass=fd.get('pass')
     if(save){
-      if(!previous)valid(pass===fd.get('again'),'两次口令不一致')
-      else {valid(previous===revision,'请先解锁最新存档');await vault.unlock(pass,previous)}
+      if(!previous)valid(pass===fd.get('again'),'两次输入的口令不同，请重新填写。')
+      else {valid(previous===revision,'存档已更新。请先导出本页数据，再解锁最新存档。');await vault.unlock(pass,previous)}
       revision=await vault.save(pass,campaigns.slice(1).filter(x=>!x.cloud),previous);dirty=false
-      return '本机工作区已加密保存'
+      return '已加密保存在这个浏览器里。'
     }
     if(erase){await vault.erase(pass,previous);revision=null;dirty=campaigns.length>1;return '已删除本机存档'}
     const decoded=await vault.unlock(pass,previous)
-    valid(Array.isArray(decoded)&&decoded.length&&decoded.every(item=>!item.demo&&!item.cloud&&validate(item)),'存档无效')
+    valid(Array.isArray(decoded)&&decoded.length&&decoded.every(item=>!item.demo&&!item.cloud&&validate(item)),'无法读取这份存档。请检查是否在原来的浏览器里操作。')
     campaigns=[campaigns[0],...decoded];c=campaigns[1];revision=previous;dirty=false;resetView()
     return '已解锁本机工作区'
   })
 }
 function importData(){
-  show('导入表格',hint(c.source==='api'?'选择电脑助手生成的结果表。请回到下载计划时使用的同一个活动。':'每行填平台、帖子链接、记录时间和至少一项数据。时间按北京时间填写，例如 2026-09-17 10:20。请用 Excel 另存为 CSV UTF-8。')+
-    (c.source==='csv'?small('sheet','下载中文模板','download')+(c.posts.length?'':'<label class="check"><input type="checkbox" checked name="dates">按表格时间自动扩展监测日期</label>'):'')+
+  show('导入表格',hint(c.source==='api'?'请选择电脑助手导出的结果表。请在下载采集计划的那个活动里导入。':'用中文模板，每行填平台、帖子链接、记录时间和至少一项数据。时间用北京时间，如 2026-09-17 10:20。用 Excel 另存为「CSV UTF-8」后再选文件。')+
+    (c.source==='csv'?small('sheet','下载中文模板','download')+(c.posts.length?'':'<label class="check"><input type="checkbox" checked name="dates">自动延长监测时段，覆盖表格里的全部记录</label>'):'')+
     `<label class="field">选择 CSV 文件<input type="file" accept=".csv,text/csv" name="file" required></label>${c.source==='csv'?small('template','下载完整英文模板','download'):''}`+
-    hint('同一帖子同一时刻只记一次，互补字段合并，冲突则整批取消。每次最多 5,000 行、2 MiB。'), '校验并导入',async fd=>{
+    hint('同一篇帖子在同一时间只记一次。缺的数据可以补上，已有的数字若不一致，整份表都不会导入。每次最多 5,000 行、2 MiB。'), '校验并导入',async fd=>{
       const f=fd.get('file')
-      valid(f.size<=2097152,'文件超过 2 MiB')
+      valid(f.size<=2097152,'文件超过 2 MiB，请拆成几份，每份保留表头再导入。')
       const target=c,content=await f.text()
-      valid(c===target,'活动已切换，请重新导入')
+      valid(c===target,'已切换活动。请回到原来的活动，再选一次文件。')
       const rows=parse(content)
       const working=structuredClone(target)
       if(target.source==='csv'&&!target.posts.length&&fd.has('dates')){
@@ -270,7 +270,7 @@ function processAction(action){
     case 'manage':s.page='manage';break
     case 'all':s.all=true;break
     case 'recap':s.page='recap';s.tab=0;s.focus=null;s.kind='all';s.mode='total';break
-    case 'link':return show('模拟原帖',hint(post.url)+hint('示例链接仅作为唯一标识，不会访问外部网站。'))
+    case 'link':return show('模拟原帖',hint(post.url)+hint('这个链接只用来区分 demo 示例里的帖子，不会打开外部网站。'))
     case 'samples':return detail(id)
     case 'pending':case 'interest':
       s.page='recap';s.tab=2;s.focus=null;s.tone=a==='pending'?'待回应':'全部';s.topic='全部';s.interest=id||'';break
@@ -291,29 +291,29 @@ function processAction(action){
     case 'sources':return show('数据接入',adapters())
     case 'save':return workspace()
     case 'seal':case 'unlock':case 'erase':return password(a)
-    case 'lock':return show('锁定工作区',hint('未保存的修改将丢失，本机加密存档保留。'),'锁定并清空会话',()=>{
+    case 'lock':return show('锁定工作区',hint('锁定后，本页内容会清空。上次加密保存的版本还在，之后没保存的改动会丢失。'),'锁定并清空本页',()=>{
       positions.clear();campaigns=[makeDemo()];c=campaigns[0];dirty=false;revision=null;resetView(true)
     })
     case 'tab':s.tab=Number(id);s.interest='';s.tone='全部';s.topic='全部';s.focus=null;s.kind='all';s.home=false;break
     case 'platform':s.platform=c.platforms[id];s.all=false;s.interest='';s.kind='all';s.focus=null;s.topic='全部';s.tone='全部';s.metric='';s.rank='likes';break
     case 'kind':s.kind=id;s.tab=1;s.home=false;break
     case 'mode':s.mode=id;if(dialog.open&&dialog.dataset.activePost)return detail(dialog.dataset.activePost);break
-    case 'reset':return show('重置示例',hint('只替换内置示例的模拟记录、评论与评分设置，其他活动保持不变。'),'重置示例',()=>{
+    case 'reset':return show('重置示例',hint('内置 demo 示例会恢复到最初的样子，包括帖子、评论和评分。自己的活动不受影响。'),'重置示例',()=>{
       c=campaigns[0]=makeDemo();resetView(true);return '示例已重置'
     })
     case 'refresh':case 'fail':case 'retry':
-      valid(c.posts.length,'请先登记至少一篇帖子')
+      valid(c.posts.length,'请先点「添加帖子」，至少加一篇。')
       notify(tick(c,a));mark();break
     case 'pause':
-      change(c,c.state==='paused'?'active':'paused');mark();if(c.source==='api')notify('网页计划已变更，本地进程需另行操作');break
-    case 'end':return show('结束活动',hint('结束后无法恢复采集，保留已有记录用于复盘。'+(c.source==='api'?'本地任务须另行执行 end。':'')),'确认结束',()=>{
+      change(c,c.state==='paused'?'active':'paused');mark();if(c.source==='api')notify('网页计划已更新。要暂停或恢复采集，还需在电脑助手里操作。');break
+    case 'end':return show('结束活动',hint('结束后不能恢复，已有记录会保留，方便复盘。'+(c.source==='api'?'还要在电脑助手里点「结束」，否则可能继续采集并产生费用。':'')),'确认结束',()=>{
       change(c,'ended');mark();return '活动已结束'
     })
     case 'post':s.page='detail';s.post=id;s.platform=post.platform;break
     case 'add':case 'editpost':return editPost(id)
     case 'rules':return show('调整评分规则',ruleFields(c),'应用规则',fd=>{
       const weights=Object.fromEntries(Object.keys(c.weights).map(k=>[k,Number(fd.get(k))]))
-      valid(Object.values(weights).some(v=>v>0),'请启用至少一项指标')
+      valid(Object.values(weights).some(v=>v>0),'请给至少一项互动填入大于 0 的分值。')
       if(c.cloud)return portal.review(c,{field:'weights',weights,target:Number(fd.get('target'))}).then(()=> '评分已更新')
       c.weights=weights;c.target=Number(fd.get('target'));event(c,'调整评分');mark()
     })
@@ -324,12 +324,12 @@ function processAction(action){
     case 'done':if(c.cloud)return portal.review(c,{field:'done',id:note.id,done:!note.done}).catch(showError);note.done=!note.done;mark();break
     case 'review':return show('复核评论',`<p>${h(note.text)}</p>${pick('态度','tone',{'正向':'正向','中性':'中性','负向':'负向'},note.tone)}${field('主题（以逗号分隔）','topics',note.topics.join('，'))}<label class="check"><input type="checkbox" name="flag" ${note.flag?'checked':''}>需要回应</label>`,'保存复核',fd=>{
       const topics=[...new Set(fd.get('topics').split(/[,，]/).map(t=>t.trim()).filter(Boolean))]
-      valid(topics.length&&topics.every(t=>!t.includes(':')),'请填写主题且不使用英文冒号')
+      valid(topics.length&&topics.every(t=>!t.includes(':')),'请至少填一个主题，多个主题用逗号分开，别用英文冒号。')
       if(c.cloud)return portal.review(c,{field:'labels',id:note.id,tone:fd.get('tone'),topics,flag:fd.has('flag'),done:note.done}).then(()=> '已保存复核')
       Object.assign(note,{topics,tone:fd.get('tone'),flag:fd.has('flag'),reviewed:true});mark();s.topic='全部'
     })
     case 'preview':return show('复盘报告 · Markdown',`<pre>${h(report(c))}</pre>`,null,null,true)
-    case 'note':return show('团队复盘',area('观察、结论与下次行动','note',c.note),'保存结论',fd=>{if(c.cloud)return portal.review(c,{field:'note',note:fd.get('note')}).then(()=> '已保存结论');c.note=fd.get('note');mark()})
+    case 'note':return show('团队复盘',area('哪些帖子表现好？下次打算怎么做？','note',c.note),'保存结论',fd=>{if(c.cloud)return portal.review(c,{field:'note',note:fd.get('note')}).then(()=> '已保存结论');c.note=fd.get('note');mark()})
     case 'report':return download(filename+'review.md',report(c),'text/markdown')
     case 'csv':return download(filename+'snapshots.csv',csvExport(c))
     case 'comments':return download(filename+'feedback.csv',commentCSV(c))
@@ -409,8 +409,8 @@ function setupFees(form,p,quick){
     const partial={published:fields.published.value?Date.parse(fields.published.value+'Z'):null,registered:p?.registered??(c.source==='mock'?c.now:Date.now())}
     const total=[fields.cost.value,wx?'':fields.boost.value].filter(Boolean)
     const ratio=p?facts(c,p).rate:null
-    form.querySelector('#feeSum').textContent=(platform&&!c.platforms.includes(platform)?'需先在设置启用 '+platform+'。':'')+
-      '本帖合计 '+money(total.length?total.reduce((n,v)=>n+Number(v),0):null)+(wx?'　分享率 '+(ratio==null?'有阅读与分享数据后计算':ratio.toFixed(2)+'%'):'')+
+    form.querySelector('#feeSum').textContent=(platform&&!c.platforms.includes(platform)?'请先在「编辑主题」里勾选 '+platform+'。':'')+
+      '本帖合计 '+money(total.length?total.reduce((n,v)=>n+Number(v),0):null)+(wx?'　分享率 '+(ratio==null?'有阅读量和分享数后才能算':ratio.toFixed(2)+'%'):'')+
       '　跟踪至 '+bj(windowEnd(c,partial))+' 北京时间'
   }
   form.oninput=calculate
@@ -429,7 +429,7 @@ function setupPage(){
     }
     quick.onsubmit=e=>{
       e.preventDefault()
-      if(looksSensitive(link.value,'quick'))return notify('请移除授权信息')
+      if(looksSensitive(link.value,'quick'))return notify('链接可能含登录信息。请改用公开原帖链接。')
       editPost(null,{url:link.value,cost:fee.value,boost:boost.disabled?'':boost.value})
     }
   }
