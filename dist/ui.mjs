@@ -51,7 +51,7 @@ export function spark(series,color,key){
   return `<svg class="spark" viewBox="0 0 100 38" aria-hidden="true"><defs><linearGradient id="${key}" x2="0" y2="1"><stop stop-color="${color}" stop-opacity=".19"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><path d="${d}L100 38H0Z" fill="url(#${key})"/><path d="${d}" stroke="${color}" stroke-linejoin="round" stroke-width="2" fill="none"/></svg>`
 }
 export function chart(data,other,unit,interval,compact=false){
-  if(!data.some(s=>s.n!=null))return empty('暂无可比观测。切换累计值或补充完整采样。')
+  if(!data.some(s=>s.n!=null))return empty('暂时没有可比较的数据。请先查看累计值，或补充同一来源的连续记录。')
   const max=Math.max(...data.map(s=>s.n??0),1),power=10**Math.floor(Math.log10(max/4)),grid=Math.ceil(max/(power*4))*power
   const w=700,h=202,first=data[0].t,duration=last(data).t-first
   const x=t=>duration?(t-first)*w/duration:w/2
