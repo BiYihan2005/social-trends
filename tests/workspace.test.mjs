@@ -71,9 +71,13 @@ test('本地计划创建兼容浏览器省略禁用输入项',async()=>{
   for(const k of ['brand','topic','product','official','brief','keywords','budget','profit'])fd.set(k,'')
   for(const [k,v] of Object.entries({source:'api',name:'离线测试',start:'2026-01-01T01:00',end:'2026-01-03T01:00',
     launch:'2026-01-01T01:00',finish:'2026-01-03T01:00',intervalMinutes:30,maxCalls:24}))fd.set(k,v)
+  assert.throws(()=>readCampaign(campaign(),fd,true),/至少选择/)
+  for(const name of ['小红书','公众号','X'])fd.append('apiPlatform',name)
+  fd.set('apiCap','24');fd.set('vendor','xpoz');fd.append('features','comments')
   const c=readCampaign(campaign(),fd,true)
   assert.equal(c.source,'api')
-  assert.deepEqual(c.platforms,['Mastodon'])
+  assert.deepEqual(c.platforms,['小红书','公众号','X'])
+  assert.equal(c.maxCalls,24);assert.equal(c.xProvider,'xpoz');assert.deepEqual(c.features,['comments'])
 })
 
 test('拒绝误贴到表单和评论的裸凭据，保留合法的评论标识符',()=>{
