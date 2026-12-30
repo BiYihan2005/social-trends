@@ -1,0 +1,12 @@
+title: Social Trends
+author: BiYihan2005
+exclude:
+  - collector
+  - scripts
+  - tests
+  - docs
+  - launch.pyw
+  - README.md
+  - SECURITY.md
+  - LICENSE
+  - .env.example
