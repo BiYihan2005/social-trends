@@ -43,7 +43,7 @@ function check(condition, reason) {
 }
 
 export function canonical(url, platform) {
-  const invalid = '请使用不带登录信息的 HTTPS 公开帖子链接'
+  const invalid = '请粘贴以 https:// 开头的公开原帖链接，去掉登录信息。'
   check(typeof url === 'string' && url.length <= limits.url, invalid)
   const value = url.trim()
   check(/^https:\/\/[^/]/i.test(value) && !/[\s\\\u0000-\u001f\u007f]/u.test(value), invalid)
@@ -59,8 +59,8 @@ export function canonical(url, platform) {
     hostname.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part)) &&
     !/\.(?:\d+|local|localhost|lan|internal|localdomain|home|corp|onion)$/i.test(hostname), invalid)
   check(!/[\u0000-\u001f\u007f\\]/.test(path) && !/[?#]/.test(path), invalid)
-  check(!hash || !/[=?/&]/.test(hash), '请移除链接中的片段参数')
-  const unsafe = '链接含凭据或私有参数，请使用公开的永久链接'
+  check(!hash || !/[=?/&]/.test(hash), '请删除链接中 # 及其后面的内容，再试一次。')
+  const unsafe = '链接中可能含有登录或授权信息，请重新复制公开原帖的永久链接。'
   check(!/(?:^|[;/])(?:token|key|secret|auth|session|password|signature)[=:]/i.test(path), unsafe)
   for (const [key, text] of searchParams) {
     check(!secretName.test(key) && !/[\u0000-\u001f\u007f]/.test(text), unsafe)
@@ -68,7 +68,7 @@ export function canonical(url, platform) {
 
   const channel = platform && normalizePlatform(platform)
   function verify(expected) {
-    check(!channel || channel === expected, '平台与帖子链接不一致')
+    check(!channel || channel === expected, '平台与帖子链接不一致，请核对所选平台和原帖地址。')
   }
   const clean = parsed.pathname.replace(/\/+$/, '')
   if (hostname === 'mastodon.social') {
@@ -106,7 +106,7 @@ export function canonical(url, platform) {
     else {
       check(identifiers.test(key) && searchParams.getAll(key).length === 1 &&
         /^[\p{L}\p{N}_+.=-]{1,256}$/u.test(searchParams.get(key)),
-      '链接含无法识别的参数，请使用帖子永久链接')
+      '无法识别这条分享链接，请打开原帖再复制永久链接。')
     }
   }
   searchParams.sort()
@@ -137,7 +137,7 @@ function* records(text) {
   for (let i = 0; i <= text.length; i++) {
     const c = text[i]
     if (quoted) {
-      check(c !== undefined, 'CSV 引号未闭合')
+      check(c !== undefined, '有一处双引号没有成对出现，请检查原表并重新另存为 CSV。')
       if (c !== '"') value += c
       else if (text[i + 1] === '"') { value += '"'; i++ }
       else { quoted = false; closed = true }
@@ -145,24 +145,24 @@ function* records(text) {
       if (c === '\r' && text[i + 1] === '\n') i++
       if (row.length || value || closed || c === ',') {
         row.push(value)
-        check(row.length <= fields.length, '列数超过模板范围，请检查分隔符或多余列')
+        check(row.length <= fields.length, '列数超过模板，请检查是否多了空列或逗号。')
         if (c !== ',') { yield row; row = [] }
       }
       value = ''; closed = false
     } else {
-      check(!closed, '引号结束后应紧接分隔符或换行')
+      check(!closed, '右双引号后应紧跟英文逗号或换行，请检查是否多了空格。')
       if (c === '"') {
-        check(!value, '字段中的双引号需要转义')
+        check(!value, '单元格中的双引号格式有误，请在表格软件中另存为 CSV UTF-8。')
         quoted = true
       } else value += c
     }
-    check(value.length <= maxField, '单个字段超过 4096 字符')
+    check(value.length <= maxField, '有单元格超过 4096 个字符，请缩短内容。')
   }
 }
 
 function instant(value) {
   const match = value.match(/^(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/)
-  const error = '时间应为有效的 ISO 日期时间，含 Z 或时区偏移'
+  const error = '请核对日期和时区。中文时间列按北京时间填，如 2026-05-01 14:30。英文时间列需带时区，如 2026-05-01T14:30:00+08:00。'
   check(match && +match[1] >= 1000 && +match[2] > 0 && +match[2] <= 12 && +match[3] > 0 &&
     +match[3] <= new Date(Date.UTC(+match[1], +match[2], 0)).getUTCDate(), error)
   const date = new Date(value)
@@ -171,13 +171,13 @@ function instant(value) {
 }
 
 function validate(header, row) {
-  check(header.length === row.length, '列数与表头不一致')
+  check(header.length === row.length, '这一行的列数与表头不一致，请核对空列和逗号。')
   const item = Object.fromEntries(fields.map(key => [key, null]))
   header.forEach((key, index) => {
     let value = row[index].trim()
     if (value.startsWith("'") && formula.test(value.slice(1))) value = value.slice(1)
-    check(value.length <= (limits[key] ?? maxField), key + ' 字段过长')
-    check(!looksSensitive(value,key), '请移除凭据和授权信息')
+    check(value.length <= (limits[key] ?? maxField), key + ' 列的内容过长，请缩短后再试。')
+    check(!looksSensitive(value,key), '请先移除密钥、登录凭据和授权信息。')
     if (value) item[key] = value
   })
   for (const key of required) check(item[key], '缺少必填项 ' + key)
@@ -187,19 +187,19 @@ function validate(header, row) {
   if (item.readAt) item.readAt = instant(item.readAt)
   if (item.publishedAt) {
     item.publishedAt = instant(item.publishedAt)
-    check(item.publishedAt <= item.collectedAt, '采集时间早于发布时间')
+    check(item.publishedAt <= item.collectedAt, '记录时间早于发布时间，请核对日期和时区。')
   }
-  check(!item.kind || kindValues.includes(item.kind), '内容类型无效')
+  check(!item.kind || kindValues.includes(item.kind), '请核对 kind 列。可填 official、paid、partner、organic 或 unknown，不确定时留空。')
   check(!item.provider || (['小红书','公众号'].includes(item.platform)&&item.provider==='tikhub') ||
     (item.platform==='X'&&['xpoz','twittrapi'].includes(item.provider)) || (item.provider === 'mastodon' && item.platform === 'Mastodon' &&
-    item.url.startsWith('https://mastodon.social/@')), '不支持该数据来源或平台不匹配')
+    item.url.startsWith('https://mastodon.social/@')), '请核对平台和 provider 列。普通 CSV 活动请把这一列留空。')
   for (const key of numbers) {
     const value = item[key]
     if (value === null) continue
     const n = Number(value)
     if (key === 'cost'||key === 'boost') {
-      check(/^\d+(?:\.\d+)?$/.test(value) && n <= Number.MAX_SAFE_INTEGER && (n > 0 || !/[1-9]/.test(value)), '费用应为非负数字')
-    } else check(/^\d+$/.test(value) && Number.isSafeInteger(n), key + ' 应为非负安全整数')
+      check(/^\d+(?:\.\d+)?$/.test(value) && n <= Number.MAX_SAFE_INTEGER && (n > 0 || !/[1-9]/.test(value)), '费用请填 0 或正数，不带货币符号和千位逗号。')
+    } else check(/^\d+$/.test(value) && Number.isSafeInteger(n), key + ' 列请填 0 或正整数，去掉单位和千位逗号，检查是否多填了数字。')
     item[key] = n
   }
   check(!item.commentId || item.comment, '有评论编号时需填写评论正文')
@@ -208,8 +208,8 @@ function validate(header, row) {
 
 export function parse(text) {
   check(typeof text === 'string' && text.length <= maxBytes && new TextEncoder().encode(text).length <= maxBytes,
-    'CSV 文件不能超过 2 MiB')
-  check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(text), '请使用 UTF-8 文本并移除控制字符')
+    'CSV 文件不能超过 2 MiB，请拆成多个文件分别导入，每份都保留表头。')
+  check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(text), '请在表格软件里另存为 CSV UTF-8，并清除异常字符。')
   let header, localTimes=[]
   const rows = []
   for (const row of records(text.replace(/^\uFEFF/, ''))) {
@@ -220,11 +220,11 @@ export function parse(text) {
         return field||name
       })
       check(header.every(key => fields.includes(key)) && new Set(header).size === header.length,
-        '含模板外或重复列，请移除敏感信息并按模板填写')
+        '有列名重复或不在模板内，请移除敏感信息，按模板核对列名。')
       check(required.every(key => header.includes(key)), '表头须含平台、帖子链接、记录时间（北京时间），或 platform、url、collectedAt')
       continue
     }
-    check(rows.length < maxRows, '每次最多导入 5000 条数据')
+    check(rows.length < maxRows, '每次最多导入 5000 条，请分成多份，每份保留表头。')
     for(const index of localTimes)if(row[index])row[index]=inBeijing(row[index])
     try { rows.push(validate(header, row)) }
     catch (error) {
@@ -232,6 +232,6 @@ export function parse(text) {
       throw new Error('第 ' + (rows.length + 1) + ' 条数据：' + detail)
     }
   }
-  check(rows.length, 'CSV 至少需要一条数据')
+  check(rows.length, '请在表头下方至少填写一条数据。')
   return rows
 }
