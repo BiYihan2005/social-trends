@@ -46,13 +46,13 @@ const feed=(p,index,step,t)=>{
   return s
 }
 export function tick(c,mode='normal'){
-  valid(c.source==='mock','仅模拟活动可以手动刷新')
-  valid(c.state==='active'&&c.now<c.end,'活动已暂停或到期')
+  valid(c.source==='mock','手动刷新只适用于模拟活动，请先切换到示例。')
+  valid(c.state==='active'&&c.now<c.end,'活动已暂停或结束。暂停的活动需先恢复才能刷新。')
   const retry=mode==='retry'
   const step=c.intervalMinutes*60000
   const t=retry?c.now:Math.max(c.start,c.now+step)
-  valid(c.calls<c.maxCalls,'已达到模拟调用上限，可在设置中调整')
-  if(t>c.end){c.now=c.end;c.state='ended';event(c,'到期停止');return '已到监测结束时间'}
+  valid(c.calls<c.maxCalls,'模拟调用次数已用完。请在「编辑主题」里提高上限后再刷新。')
+  if(t>c.end){c.now=c.end;c.state='ended';event(c,'到期停止');return '监测时段已结束，模拟采集已停止。'}
   let ok=0,failed=0
   for(const [i,p] of c.posts.entries()){
     if(c.calls>=c.maxCalls)break
@@ -60,7 +60,7 @@ export function tick(c,mode='normal'){
     if(retry&&!p.error||t<windowStart(c,p)||t<=(latest(p)?.t??-1)||(!retry&&p.retryAt>t))continue
     c.calls++
     if(mode==='fail'&&!failed){
-      p.error='模拟限流 · HTTP 429';p.failures++;p.retryAt=t+step*Math.min(8,2**(p.failures-1))
+      p.error='模拟查询过于频繁，请稍后重试（429）';p.failures++;p.retryAt=t+step*Math.min(8,2**(p.failures-1))
       failed++
       continue
     }
@@ -71,7 +71,7 @@ export function tick(c,mode='normal'){
   }
   c.now=t
   if(t===c.end)c.state='ended'
-  const message=`新增 ${ok} 个快照${failed?'，1 帖限流，等待重试':''}${c.calls>=c.maxCalls?'，已到上限':''}`
+  const message=`新增 ${ok} 条数据记录${failed?'，有 1 篇因查询过于频繁未更新，稍后会重试':''}${c.calls>=c.maxCalls?'，已到上限':''}`
   event(c,retry?'手动重试':failed?'部分失败':'模拟采集',message)
   return message
 }
