@@ -51,5 +51,5 @@ ${Array.from({length:28},(_,i)=>`<path d="M470 ${122+i} Q570 ${50+i} 660 ${116+i
 ${panel(26,'公众号',byPlatform('公众号').at(-1))}
 ${panel(506,'小红书',byPlatform('小红书')[1])}
 </svg>`
-writeFileSync(new URL('../docs/demo.svg',import.meta.url),graphic)
+writeFileSync(new URL('../docs/demo.svg',import.meta.url),graphic+'\n')
 writeFileSync(new URL('../docs/demo-report.md',import.meta.url),report(c))
