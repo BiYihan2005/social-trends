@@ -1,22 +1,50 @@
+import {renderMonitor,bindPlots,bj} from './monitor.mjs'
+import {facts} from './channels.mjs'
+import {money,windowEnd} from './core.mjs'
 import {campaign,change,validate,importRows,plan,event,status,label,valid,csvExport} from './core.mjs'
 import {makeDemo,tick} from './mock.mjs'
 import {report,commentCSV} from './report.mjs'
 import {template,parse,looksSensitive} from './csv.mjs'
 import {btn,small,actionIcon,esc as h,hint,field,pick,area,bindCharts} from './ui.mjs'
-import {shell,overview,postView,postDetails,discussion,effects,tasks,reportView,flags,stateBadge,available} from './views.mjs'
+import {postDetails,flags,stateBadge,available} from './views.mjs'
 import {configFields,readCampaign,fieldsPost,readPost,ruleFields,adapters,help} from './forms.mjs'
 import * as vault from './vault.mjs'
 const root=document.querySelector('#root'),dialog=document.querySelector('dialog'),toast=document.querySelector('#toast')
-const views=[overview,postView,discussion,effects,tasks,reportView]
 let campaigns=[makeDemo()],c=campaigns[0],s={},timer,dirty=false,revision=null
 function resetView(home=false){
-  s={tab:0,platform:c.platforms[0],home,rank:'likes',metric:'',mode:'',kind:'all',tone:'全部',topic:'全部',focus:null}
+  s={tab:0,page:home?'home':'trends',all:true,fan:'X',platform:c.platforms.includes('X')?'X':c.platforms[0],home,rank:'likes',metric:'',mode:'total',kind:'all',tone:'全部',topic:'全部',focus:null}
 }
 resetView(true)
+// Browser history receives only a local position. Campaign data stays in memory.
+const positions=new Map()
+let position=0,serial=0,restoring=false
+function remember(){
+  const prev=positions.get(position)
+  const key=JSON.stringify([c.id,s.page,s.page==='detail'?s.post:s.page==='recap'?s.tab:null])
+  if(!restoring&&prev&&prev.key!==key){
+    position=++serial
+    history.pushState({position},'',location.pathname+'#'+s.page)
+  }else if(!prev)history.replaceState({position},'',location.pathname)
+  positions.set(position,{key,id:c.id,view:{...s}})
+}
+window.addEventListener('popstate',e=>{
+  const entry=positions.get(e.state?.position)
+  const target=campaigns.find(item=>item.id===entry?.id)
+  dismiss()
+  restoring=true
+  position=e.state?.position??++serial
+  if(target&&target.platforms.includes(entry.view.platform)){
+    c=target;s={...entry.view}
+  }else{c=campaigns[0];resetView(true)}
+  try{redraw()}finally{restoring=false}
+})
 function redraw(){
+  remember()
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform)
   if(!keys.includes(s.rank)&&s.rank!=='score')s.rank=keys[0]
-  root.innerHTML=shell(c,s,views[s.tab](c,s))
+  root.innerHTML=renderMonitor(c,s,campaigns)
+  bindPlots()
+  setupPage()
   bindCharts()
   const nav=root.querySelector('.current')
   if(nav)nav.parentElement.scrollLeft=Math.max(0,nav.offsetLeft-nav.parentElement.offsetLeft-24)
@@ -75,9 +103,10 @@ function switchTo(next,home=false){
   dismiss();c=next;resetView(home);redraw();window.scrollTo(0,0)
 }
 function edit(create){
-  const model=create?campaign():structuredClone(c)
+  const model=create?campaign({platforms:['X','公众号','小红书']}):structuredClone(c)
   show(create?'创建我的 Campaign':'活动设置',configFields(model,create),create?'创建活动':'保存设置',fd=>{
     const next=readCampaign(structuredClone(model),fd,create)
+    valid(!campaigns.some(item=>item.id!==next.id&&item.name.toLowerCase()===next.name.toLowerCase()),'宣发主题已存在，请换一个名称')
     if(create){campaigns.push(next);c=next;dirty=true;resetView()}
     else{update(next);if(!c.platforms.includes(s.platform))resetView()}
     return create?'活动已创建。关闭或刷新前，请在工作区加密保存。':'已更新本活动的设置'
@@ -88,24 +117,30 @@ function edit(create){
     dialog.querySelector('#sourcehint').textContent={
       api:'仅提供 Mastodon 自托管采集。网页不接收令牌，创建后请前往采集任务下载计划。',
       mock:'全部标记为 Demo Data，按监测起点启动模拟时钟，不接收实测数据。',
-      csv:'只导入已有快照，不发起外部请求。监测起止时间需覆盖历史观测。'
+      csv:'默认启用 X、公众号和小红书。导入历史数据时，请展开设置调整监测起止时间。'
     }[source]
     dialog.querySelectorAll('[name=platforms],[name=custom]').forEach(el=>{
       if(source==='api'&&el.type==='checkbox')el.checked=el.value==='Mastodon'
       el.disabled=source==='api'
     })
   }
-  if(select)select.onchange=changeSource
+  if(select)select.onchange=()=>{
+    if(select.value!=='api'&&dialog.querySelector('[name=platforms]').disabled)dialog.querySelectorAll('[name=platforms]').forEach(el=>el.checked=model.platforms.includes(el.value))
+    changeSource()
+  }
   changeSource()
 }
-function editPost(id){
+function editPost(id,quick){
   const copy=structuredClone(c),p=copy.posts.find(p=>p.id===id)
-  show(id?'编辑帖子':'登记帖子',fieldsPost(c,s.platform,p),'保存帖子',fd=>{
+  show(id?'编辑帖子':'添加帖子',fieldsPost(c,s.platform,p),'保存帖子',fd=>{
     valid(copy.state!=='ended'||p,'活动已结束，不能新增监测任务')
+    if(!p){const pl=detect(fd.get('url'));valid(!pl||pl===fd.get('platform'),'链接与所选平台不一致，请先核对平台设置')}
     readPost(copy,p,fd);validate(copy);update(copy)
     s.platform=p?.platform||fd.get('platform');s.kind='all'
+    if(!p&&s.page!=='manage'){s.all=true;s.mode='total';s.page='trends';window.scrollTo(0,0)}
     return '已保存帖子'
   })
+  setupFees(dialog.querySelector('form'),p,quick)
 }
 function download(name,data,type='text/csv'){
   const a=document.createElement('a')
@@ -165,18 +200,18 @@ function processAction(action){
   const filename=c.source==='mock'?'demo-':'campaign-'
   switch(a){
     case 'close':return dismiss()
-    case 'home':return switchTo(campaigns[0],true)
-    case 'enter':
-      switchTo(campaigns[0])
-      return show('体验 Lumen Notes 新品发布',`<p>${h(c.brief)}</p>
-        <p class="hint">Demo Data · 以下操作只改变示例。可随时在页底重置。</p>
-        ${[['查看活动配置','核对官号、预算、平台和监测窗口'],['模拟一次采集','推进一个周期，试试限流、重试和暂停'],['复核用户反馈','筛选待回应的评论，修正主题和态度'],['生成传播复盘','核对成本、填写结论并导出报告']].map(([a,b],i)=>`<button type="button" class="project" data-act="tour:${i}"><span>${a}<small>${b}</small></span></button>`).join('')}`)
-    case 'tour':
-      dismiss()
-      if(id==='0')return edit(false)
-      s.tab=[0,4,2,5][Number(id)]
-      if(id==='1')notify(tick(c))
-      break
+    case 'home':case 'backhome':return switchTo(c,true)
+    case 'enter':return switchTo(campaigns[0])
+    case 'topicpage':s.page='trends';break
+    case 'fans':s.page='fans';break
+    case 'fan':s.fan=c.platforms[id];break
+    case 'manage':s.page='manage';break
+    case 'all':s.all=true;break
+    case 'recap':s.page='recap';s.tab=0;s.focus=null;s.kind='all';s.mode='total';break
+    case 'link':return show('模拟原帖',hint(post.url)+hint('示例链接仅作为唯一标识，不会访问外部网站。'))
+    case 'samples':return detail(id)
+    case 'pending':case 'interest':
+      s.page='recap';s.tab=2;s.focus=null;s.tone=a==='pending'?'待回应':'全部';s.topic='全部';s.interest=id||'';break
     case 'list':return list()
     case 'open':return switchTo(campaigns.find(item=>item.id===id))
     case 'create':return edit(true)
@@ -186,14 +221,14 @@ function processAction(action){
     case 'save':return workspace()
     case 'seal':case 'unlock':case 'erase':return password(a)
     case 'lock':return show('锁定工作区',hint('未保存的修改将丢失，本机加密存档保留。'),'锁定并清空会话',()=>{
-      campaigns=[makeDemo()];c=campaigns[0];dirty=false;revision=null;resetView(true)
+      positions.clear();campaigns=[makeDemo()];c=campaigns[0];dirty=false;revision=null;resetView(true)
     })
-    case 'tab':s.tab=Number(id);s.focus=null;s.kind='all';s.home=false;break
-    case 'platform':s.platform=c.platforms[id];s.mode='';s.kind='all';s.focus=null;s.topic='全部';s.tone='全部';s.metric='';s.rank='likes';break
+    case 'tab':s.tab=Number(id);s.interest='';s.tone='全部';s.topic='全部';s.focus=null;s.kind='all';s.home=false;break
+    case 'platform':s.platform=c.platforms[id];s.all=false;s.interest='';s.kind='all';s.focus=null;s.topic='全部';s.tone='全部';s.metric='';s.rank='likes';break
     case 'kind':s.kind=id;s.tab=1;s.home=false;break
     case 'mode':s.mode=id;if(dialog.open&&dialog.dataset.activePost)return detail(dialog.dataset.activePost);break
     case 'reset':return show('重置示例',hint('只替换内置示例的模拟记录、评论与评分设置，其他活动保持不变。'),'重置示例',()=>{
-      c=campaigns[0]=makeDemo();resetView();return '示例已重置'
+      c=campaigns[0]=makeDemo();resetView(true);return '示例已重置'
     })
     case 'refresh':case 'fail':case 'retry':
       valid(c.posts.length,'请先登记至少一篇帖子')
@@ -203,17 +238,17 @@ function processAction(action){
     case 'end':return show('结束活动',hint('结束后无法恢复采集，保留已有记录用于复盘。'+(c.source==='api'?'本地任务须另行执行 end。':'')),'确认结束',()=>{
       change(c,'ended');mark();return '活动已结束'
     })
-    case 'post':return detail(id)
+    case 'post':s.page='detail';s.post=id;s.platform=post.platform;break
     case 'add':case 'editpost':return editPost(id)
     case 'rules':return show('调整评分规则',ruleFields(c),'应用规则',fd=>{
       const weights=Object.fromEntries(Object.keys(c.weights).map(k=>[k,Number(fd.get(k))]))
       valid(Object.values(weights).some(v=>v>0),'请启用至少一项指标')
       c.weights=weights;c.target=Number(fd.get('target'));event(c,'调整评分');mark()
     })
-    case 'postcomments':dismiss();s.platform=post.platform;s.tab=2;s.focus=id;s.tone='全部';s.topic='全部';break
+    case 'postcomments':dismiss();s.platform=post.platform;s.page='recap';s.interest='';s.tab=2;s.focus=id;s.tone='全部';s.topic='全部';break
     case 'unfocus':s.focus=null;break
-    case 'topic':s.topic=id;break
-    case 'tone':s.tone=id;break
+    case 'topic':s.interest='';s.topic=id;break
+    case 'tone':s.interest='';s.tone=id;break
     case 'done':note.done=!note.done;mark();break
     case 'review':return show('复核评论',`<p>${h(note.text)}</p>${pick('态度','tone',{'正向':'正向','中性':'中性','负向':'负向'},note.tone)}${field('主题（以逗号分隔）','topics',note.topics.join('，'))}<label class="check"><input type="checkbox" name="flag" ${note.flag?'checked':''}>需要回应</label>`,'保存复核',fd=>{
       const topics=[...new Set(fd.get('topics').split(/[,，]/).map(t=>t.trim()).filter(Boolean))]
@@ -230,6 +265,7 @@ function processAction(action){
     case 'plan':return download('plan.json',JSON.stringify(plan(c),null,2),'application/json')
   }
   redraw()
+  if(['post','fans','topicpage','recap','manage','postcomments','interest','pending'].includes(a))window.scrollTo(0,0)
 }
 function detail(id){
   const post=c.posts.find(p=>p.id===id)
@@ -238,12 +274,18 @@ function detail(id){
 }
 document.addEventListener('click',e=>{
   const button=e.target.closest('button[data-act]')
-  if(!button)return
+  if(!button){
+    const card=e.target.closest('.postcard')
+    if(card&&!e.target.closest('.sp-plot'))processAction('post:'+card.dataset.id)
+    return
+  }
   if(!button.dataset.act.startsWith('mode:'))delete dialog.dataset.activePost
   try{processAction(button.dataset.act)}catch(error){showError(error)}
 })
 document.addEventListener('change',e=>{
   const {name,value}=e.target
+  if(name==='campaign')return switchTo(campaigns.find(item=>item.id===value),true)
+  if(name==='singlePost')return processAction('post:'+value)
   if(name==='metric'||name==='rank'){
     s[name]=value
     if(dialog.open&&dialog.dataset.activePost)detail(dialog.dataset.activePost)
@@ -252,3 +294,68 @@ document.addEventListener('change',e=>{
 })
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}})
 redraw()
+
+function detect(link){
+  try{
+    const host=new URL(link).hostname
+    if(/(^|\.)((twitter|x)\.com)$/.test(host))return 'X'
+    if(/(^|\.)(xiaohongshu\.com|xhslink\.com)$/.test(host))return '小红书'
+    if(host==='mp.weixin.qq.com')return '公众号'
+    if(host==='mastodon.social')return 'Mastodon'
+    if(/(^|\.)weibo\.(com|cn)$/.test(host))return '微博'
+    if(/(^|\.)bilibili\.com$/.test(host))return 'B站'
+    if(/(^|\.)(youtu\.be|youtube\.com)$/.test(host))return 'YouTube'
+  }catch{}
+}
+function setupFees(form,p,quick){
+  const fields=form.elements
+  if(quick){
+    fields.url.value=quick.url
+    fields.cost.value=quick.cost
+    fields.boost.value=quick.boost
+  }
+  function calculate(){
+    const platform=detect(fields.url.value)
+    if(!p&&c.platforms.includes(platform))fields.platform.value=platform
+    const wx=fields.platform.value==='公众号'
+    fields.boost.disabled=wx
+    fields.boost.parentElement.hidden=wx
+    const partial={published:fields.published.value?Date.parse(fields.published.value+'Z'):null,registered:p?.registered??(c.source==='mock'?c.now:Date.now())}
+    const total=[fields.cost.value,wx?'':fields.boost.value].filter(Boolean)
+    const ratio=p?facts(c,p).rate:null
+    form.querySelector('#feeSum').textContent=(platform&&!c.platforms.includes(platform)?'需先在设置启用 '+platform+'。':'')+
+      '本帖合计 '+money(total.length?total.reduce((n,v)=>n+Number(v),0):null)+(wx?'　分享率 '+(ratio==null?'有阅读与分享数据后计算':ratio.toFixed(2)+'%'):'')+
+      '　跟踪至 '+bj(windowEnd(c,partial))+' 北京时间'
+  }
+  form.oninput=calculate
+  calculate()
+}
+function setupPage(){
+  const quick=document.getElementById('inlinePost')
+  if(quick){
+    const {quick:link,fee,boost}=quick.elements
+    quick.oninput=()=>{
+      const pl=detect(link.value)
+      boost.disabled=pl==='公众号'
+      boost.parentElement.hidden=boost.disabled
+      const values=[fee.value,boost.disabled?'':boost.value].filter(Boolean)
+      document.querySelector('#quickSum').textContent=(pl||'平台待识别')+' · 本帖合计 '+money(values.length?values.reduce((n,x)=>n+Number(x),0):null)+(boost.disabled?' · 分享率待计算':'')
+    }
+    quick.onsubmit=e=>{
+      e.preventDefault()
+      if(looksSensitive(link.value))return notify('请移除授权信息')
+      editPost(null,{url:link.value,cost:fee.value,boost:boost.disabled?'':boost.value})
+    }
+  }
+  const find=document.querySelector('#findRows')
+  if(find)find.oninput=()=>{
+    const value=find.value.toLowerCase().trim()
+    root.querySelectorAll('.stack tbody tr,.feedback').forEach(node=>{
+      const id=node.querySelector('.postlink')?.dataset.act.split(':')[1]
+      node.hidden=!(node.textContent+' '+(c.posts.find(p=>p.id===id)?.account||'')).toLowerCase().includes(value)
+    })
+  }
+}
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('.postcard')&&e.key==='Enter')processAction('post:'+e.target.dataset.id)
+})
