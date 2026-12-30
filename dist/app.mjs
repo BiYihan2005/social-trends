@@ -76,7 +76,7 @@ function show(title,content,submit='',callback=null,wide=false){
     submitButton.disabled=true
     try{
       for(const [key,value] of data){
-        if(typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value),'请先移除凭据和授权信息。')
+        if(typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value,key),'请先移除凭据和授权信息。')
       }
       const result=await callback(data)
       if(dialog.contains(form)){
@@ -343,7 +343,7 @@ function setupPage(){
     }
     quick.onsubmit=e=>{
       e.preventDefault()
-      if(looksSensitive(link.value))return notify('请移除授权信息')
+      if(looksSensitive(link.value,'quick'))return notify('请移除授权信息')
       editPost(null,{url:link.value,cost:fee.value,boost:boost.disabled?'':boost.value})
     }
   }
