@@ -1,11 +1,13 @@
-"""Public Mastodon status counts. No user-supplied request hosts or redirects."""
+"""User-operated collectors. Fixed request hosts, no redirects or embedded keys."""
 
 import datetime as dt
 import json
 import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import hashlib
+import urllib.parse
 from typing import Optional, Protocol
 
 UTC = dt.timezone.utc
@@ -39,11 +41,21 @@ def iso(stamp):
 
 @dataclass(frozen=True)
 class Reading:
-    account: str
-    published: int
-    likes: Optional[int]
-    replies: Optional[int]
-    reposts: Optional[int]
+    account: str = ""
+    published: Optional[int] = None
+    likes: Optional[int] = None
+    replies: Optional[int] = None
+    reposts: Optional[int] = None
+    metrics: dict = field(default_factory=dict)
+    comments: tuple = ()
+    title: str = ""
+    provider: str = "mastodon"
+
+class ProviderError(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
 
 
 @dataclass(frozen=True)
@@ -58,7 +70,7 @@ class Adapter(Protocol):
         """Return validated fields or a fixed reason code, never raw responses."""
 
 
-def reference(url):
+def _legacy(url):
     match = URL.fullmatch(url) if isinstance(url, str) else None
     if not match:
         raise ValueError("只接受 mastodon.social 本地公开原帖 URL")
@@ -134,7 +146,7 @@ class Mastodon:
             data = json.loads(payload)
             if data.get("visibility") != "public" or data.get("reblog") is not None:
                 return Result("not_public_original", reset_at=reset)
-            account, identity = reference(data.get("url"))
+            account, identity = _legacy(data.get("url"))
             acct = data["account"]["acct"]
             if data["id"] != status_id or identity != status_id or not re.fullmatch(
                 r"[A-Za-z0-9_]{1,64}", acct
@@ -149,3 +161,166 @@ class Mastodon:
             return Result("ok", reading, reset)
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError, OverflowError):
             return Result("invalid_payload", reset_at=reset)
+
+# A v2 job identifies a resource, the explicitly selected vendor and one paid operation.
+ORIGINS = {"tikhub": "https://api.tikhub.io", "twittrapi": "https://api.twittrapi.com",
+           "xpoz": "https://api.xpoz.ai"}
+HANDLE = re.compile(r"[A-Za-z0-9_]{1,15}")
+NOTE = re.compile(r"[a-f0-9]{24}")
+KEY = re.compile(r"[A-Za-z0-9._~+/=-]{12,512}")
+CODES = {"denied","rate_limit","not_found","unavailable","invalid_payload",
+         "no_data","rejected","mismatch","not_public_original","not_supported"}
+
+
+def reference(url):
+    if not isinstance(url, str) or not url.isascii() or len(url) > 2048 or re.search(r"[\s\\#]", url):
+        raise ValueError
+    x = re.fullmatch(r"https://x\.com/([A-Za-z0-9_]{1,15})/status/([1-9][0-9]{0,19})", url)
+    if x:
+        return ("" if x[1] == "i" else x[1].lower()), "x:" + x[2]
+    red = re.fullmatch(r"https://www\.xiaohongshu\.com/explore/([a-f0-9]{24})", url)
+    if red:
+        return "", "red:" + red[1]
+    if url.startswith("https://mp.weixin.qq.com/s"):
+        if not re.fullmatch(r"https://mp\.weixin\.qq\.com/s/[\w-]{5,128}", url):
+            if not url.startswith("https://mp.weixin.qq.com/s?"):
+                raise ValueError
+            args = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query,
+                                         strict_parsing=True, keep_blank_values=True)
+            if [k for k,_ in args] != ["__biz","idx","mid","sn"] or any(
+                    not re.fullmatch(r"[A-Za-z0-9_.+=-]{1,256}", v) for _,v in args):
+                raise ValueError
+            if not args[1][1].isdigit() or not args[2][1].isdigit():
+                raise ValueError
+        return "", "wx:" + hashlib.sha256(url.encode("ascii")).hexdigest()
+    return _legacy(url)
+
+
+def expand_jobs(plan, item):
+    account, resource = reference(item["url"])
+    network = resource.split(":")[0]
+    if network not in ("x", "red", "wx"):
+        raise ValueError
+    provider = plan["xProvider"] if network == "x" else "tikhub"
+    if provider not in ORIGINS or (network == "x" and provider == "tikhub"):
+        raise ValueError
+    features = plan["features"]
+    def job(ref, task, user):
+        return (ref + "|" + provider + "|" + task, user)
+    rows = [job(resource, "stats", account)]
+    if "comments" in features:
+        rows.append(job(resource, "comments", account))
+    if "readings" in features and network == "red":
+        rows.append(job(resource, "readings", account))
+    if item["official"] and "followers" in features and network in ("x","red"):
+        if network == "x":
+            user = (item["account"].lstrip("@") or account).lower()
+            if not HANDLE.fullmatch(user) or account and user != account:
+                raise ValueError
+        else:
+            user = item["userId"].lower()
+            if not NOTE.fullmatch(user):
+                raise ValueError
+        rows.append(job(network + ":" + user, "followers", user))
+    return rows
+
+
+def _send(req):
+    # Redirects are never followed, even within a provider.
+    try:
+        with urllib.request.build_opener(NoRedirect()).open(req, timeout=38) as response:
+            return response.status, response.headers, response.read(4 * LIMIT + 1)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.headers, b""
+
+
+class SocialAdapter:
+    def __init__(self, tokens, transport=_send):
+        self._tokens = {}
+        for provider, key in tokens.items():
+            if not key:
+                continue
+            if provider not in ORIGINS or not isinstance(key, str) or not KEY.fullmatch(key):
+                raise InputError("请仅填写自己的服务商密钥，不要带引号、空格或授权头。")
+            self._tokens[provider] = key
+        self._send = transport
+
+    def ready(self, post):
+        fields = post.split("|")
+        return len(fields) == 3 and fields[1] in self._tokens
+
+    def fetch(self, post, now, url=""):
+        if not self.ready(post):
+            return Result("missing_credential")
+        resource, provider, task = post.split("|")
+        token = self._tokens[provider]
+        calls = 0
+        reset = 0
+
+        def request(path, params, method="GET"):
+            nonlocal calls, reset
+            if calls or method not in ("GET", "POST") or not re.fullmatch(r"/[a-zA-Z0-9_/.-]+", path) or ".." in path:
+                raise ValueError
+            calls += 1
+            target = ORIGINS[provider] + path
+            body = None
+            if method == "GET":
+                if params:
+                    target += "?" + urllib.parse.urlencode(params, doseq=True)
+            else:
+                body = json.dumps(params, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(target, data=body, method=method,
+                headers={"Accept":"application/json", "Content-Type":"application/json",
+                         "User-Agent":"SocialTrendsCollector/2.0"})
+            if provider == "twittrapi":
+                req.add_unredirected_header("X-API-KEY",token)
+            else:
+                req.add_unredirected_header("Authorization","Bearer " + token)
+            try:
+                status, headers, payload = self._send(req)
+            except Exception:
+                raise OSError from None
+            headers = {k.lower(): v for k,v in headers.items()}
+            if status in (401,402,403):
+                raise ProviderError("denied")
+            if status == 429 or status in (408,425) or status >= 500:
+                reset = _retry_at(headers, now)
+                raise ProviderError("rate_limit" if status == 429 else "unavailable")
+            if status != 200:
+                raise ProviderError("not_found" if status in (404,410) else "rejected")
+            if headers.get("x-ratelimit-remaining") == "0":
+                reset = _retry_at(headers, now)
+            if len(payload) > 4 * LIMIT or token.encode() in payload:
+                raise ProviderError("rejected")
+            data = json.loads(payload)
+            if not isinstance(data,dict) or token in json.dumps(data, ensure_ascii=False):
+                raise ValueError
+            return data
+
+        try:
+            network, identity = resource.split(":")
+            _, expected = reference(url)
+            if expected.split(":")[0] != network or (task != "followers" and expected != resource):
+                return Result("bad_id")
+            if task == "followers" and not (network == "x" and HANDLE.fullmatch(identity) or
+                                           network == "red" and NOTE.fullmatch(identity)):
+                return Result("bad_id")
+            if provider == "tikhub" and network in ("red","wx"):
+                from .china import fetch
+                reading = fetch(network, identity, task, url, request)
+            elif network == "x" and provider in ("twittrapi","xpoz"):
+                from .twitter import fetch
+                reading = fetch(provider, identity, task, url, request)
+            else:
+                return Result("bad_id")
+            if calls != 1 or reading.provider != provider:
+                raise ValueError
+            return Result("ok",reading,reset)
+        except ProviderError as exc:
+            code = exc.code if exc.code in CODES else "invalid_payload"
+            return Result(code,reset_at=reset)
+        except OSError:
+            return Result("transport")
+        except Exception:
+            return Result("invalid_payload",reset_at=reset)
