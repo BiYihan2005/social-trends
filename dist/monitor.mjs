@@ -1,3 +1,4 @@
+import {nextAction,byline} from './guide.mjs'
 import {bucket,clock,status,latest,last,metrics,kinds,windowEnd,fmt,money,costs,spend,label,sum,cohort,iso,ranking} from './core.mjs'
 import {btn,small,esc as h,select,hint,icon,empty,table,badge,box,actionIcon} from './ui.mjs'
 import {flags,stateBadge,tasks,postView,effects,reportView,discussion,overview} from './views.mjs'
@@ -82,7 +83,7 @@ function trends(c,s){
         ${p.platform==='公众号'&&s.mode==='total'?`<strong>分享率 ${rate(f.rate)}</strong>`:''}</div>
         ${plot(c,p,s.mode,true)}
         <div class="sectionline footnote"><small>${h(wait||'更新 '+bj(f.at||f.readAt))}</small>${btn('post:'+p.id,'查看单帖','','link')}</div></article>`
-    }).join('')||empty('暂无帖子，点「添加帖子」登记原帖，或导入已有快照。')}</div>`
+    }).join('')||empty(c.posts.length?'这个平台暂时没有帖子。':c.source==='mock'?'点「添加帖子」登记第一篇模拟原帖。':'导入后，每篇帖子会在这里显示一张趋势图。')}</div>`
 }
 function priority(f){return f.tone==='负向'||f.irony||f.topics.includes('隐私')?2:1}
 function comments(p){
@@ -143,7 +144,7 @@ function insight(c,s){
   let title='平台指标',body=''
   if(isX){
     title='官方首发与讨论'
-    body=table(['官方原帖','曝光','转发','引用','评论','书签'],fs.filter(r=>r.p.kind==='official').map(r=>[btn('post:'+r.p.id,label(r.p),'','link postlink'),fmt(r.reach),fmt(latest(r.p)?.reposts),fmt(latest(r.p)?.quotes),fmt(r.comments),fmt(r.extra)]))+hint('只在转发、引用两项都可用时显示合计。计数不能还原传播关系。')
+    body=table(['官方原帖',fs.find(f=>f.reach!=null)?.reachLabel||'触达','转发','引用','评论','书签'],fs.filter(r=>r.p.kind==='official').map(r=>[btn('post:'+r.p.id,label(r.p),'','link postlink'),fmt(r.reach),fmt(latest(r.p)?.reposts),fmt(latest(r.p)?.quotes),fmt(r.comments),fmt(r.extra)]))+hint('只在转发、引用两项都可用时显示合计。计数不能还原传播关系。')
   }else if(wx){
     title='合作账号 · 每千次阅读带来的分享'
     const pairs=new Map()
@@ -172,8 +173,8 @@ function recap(c,s){
 export function renderMonitor(c,s,all){
   const newest=latestTime(c.posts.filter(p=>s.page==='detail'?p.id===s.post:['home','recap'].includes(s.page)&&s.tab!==4||s.page==='trends'&&!s.all?p.platform===s.platform:true))
   const screen={trends,detail:single,fans:fansPage,manage:management,recap}
-  return `<style>${plotStyle}</style><div class="monitor"><header><button class="wordmark ghost" data-act="backhome"><img src="mark.svg" alt="">Social Trends</button>
-    <div class="cluster"><small>最近更新 ${bj(newest)}</small>${actionIcon('save','本地工作区','vault')}${actionIcon('help','使用指南','help')}</div></header>
-    <main>${s.page==='home'?home(c,s,all):header(c,s)+`<div class="flowpage">${screen[s.page](c,s)}</div>`}</main>
-    <footer><div class="actions flow">${btn('sources','数据接入','','link')}${btn('save','工作区','','link')}${c.demo?btn('reset','重置示例','','link'):''}</div><span>${c.source==='mock'?'Demo Data · 全部为虚构模拟数据 · ':''}趋势时间为北京时间，表单和导出用 UTC</span></footer></div>`
+  return `<style>${plotStyle}</style><div class="monitor"><header><button class="wordmark ghost" data-act="backhome"><img src="${new URL('./mark.svg',import.meta.url).href}" alt="">Social Trends</button>
+    <div class="cluster"><small>最近更新 ${bj(newest)}</small>${actionIcon('save','本地工作区','vault')}${small('help','新手指南','help','link')}</div></header>
+    <main>${s.page==='home'?home(c,s,all):header(c,s)+`<div class="flowpage">${s.page==='trends'&&!['ended','paused'].includes(status(c))?nextAction(c):''}${screen[s.page](c,s)}</div>`}</main>
+    <footer><div class="actions flow">${byline}${btn('sources','数据接入','','link')}${btn('save','工作区','','link')}${c.demo?btn('reset','重置示例','','link'):''}</div><span>${c.source==='mock'?'Demo Data · 全部为虚构模拟数据 · ':''}趋势时间为北京时间，表单和导出用 UTC</span></footer></div>`
 }
