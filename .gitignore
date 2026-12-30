@@ -15,3 +15,6 @@ node_modules/
 .venv/
 .sites-runtime/
 .openai/*local*
+.dev.vars
+.dev.vars.*
+.wrangler/
