@@ -25,7 +25,10 @@ test('模拟活动可完整复盘、故障后可重试，导出不改变活动',
   const text = report(c), csv = commentCSV(c)
   assert.match(text, /Demo Data · 模拟数据/)
   assert.match(text, /模拟调用.*未消耗第三方额度/)
-  assert.match(text, /UTC/)
+  assert.match(text, /UTC，比北京时间早 8 小时/)
+  assert.match(text, /最高 100 分/)
+  assert.doesNotMatch(text, /快照|正权重|入样|计分字段|取交集|min\(1,/)
+  assert.match(csv, /T\d{2}:\d{2}:\d{2}\.\d{3}Z/)
   for (const platform of c.platforms) assert.ok(text.includes('### ' + platform))
   for (const section of ['历史趋势', '同平台评分榜', '账号粉丝变化', '传播成本效率', '数据缺口与下一步', '复盘备注']) {
     assert.ok(text.includes(section))
@@ -34,9 +37,9 @@ test('模拟活动可完整复盘、故障后可重试，导出不改变活动',
   assert.match(csv, /"Demo Data"/)
   assert.deepEqual(c, snapshot)
   tick(c, 'fail')
-  assert.match(report(c), /模拟限流 HTTP 429/)
+  assert.match(report(c), /模拟查询过于频繁.*HTTP 429/)
   tick(c, 'retry')
-  assert.doesNotMatch(report(c), /模拟限流 HTTP 429/)
+  assert.doesNotMatch(report(c), /模拟查询过于频繁.*HTTP 429/)
 })
 
 test('平台、类别、时间和成本分母一致，历史只保留每帖每段最后一笔', () => {
@@ -57,8 +60,8 @@ test('平台、类别、时间和成本分母一致，历史只保留每帖每�
   assert.match(x, /该平台合计 \| 5 \(2\/3\) \| 1 \(1\/3\)/)
   assert.match(x, /付费合作 \| 5 \(1\/2\) \| 1 \(1\/2\)/)
   assert.match(x, /自然传播 \| 0 \(1\/1\) \| — \(0\/1\)/)
-  assert.match(x, /2024-02-29T01:00:00.000Z \| 400 \(1\/3\)/)
-  assert.match(x, /2024-02-29T02:00:00.000Z \| 5 \(2\/3\)/)
+  assert.match(x, /2024-02-29 01:00:00 \| 400 \(1\/3\)/)
+  assert.match(x, /2024-02-29 02:00:00 \| 5 \(2\/3\)/)
   assert.match(x, /1 \| P02 new \| @demo \| 8 \|/)
   assert.doesNotMatch(x, /other|301|P01 old|P03 missing/)
   assert.match(text, /X \| 点赞 \| 1\/2 \| ¥100 \| 5 \| ¥20/)
@@ -69,7 +72,7 @@ test('平台、类别、时间和成本分母一致，历史只保留每帖每�
 test('可调权重及同分并列，零权重和缺字段不误报成绩', () => {
   const c = fixture()
   for (const name of ['a', 'b']) add(c, name).samples = [observation(1, { likes: 20 })]
-  assert.match(report(c), /本期没有同时具备所有计分字段/)
+  assert.match(report(c), /没有帖子集齐评分所需的数据/)
   c.weights.comments = 0
   assert.match(report(c), /P01、P02（20 分）/)
   c.weights.likes = 0
@@ -87,7 +90,7 @@ test('商业 ROI 须有归因、成本和确认，零增量毛利与缺失分别
   c.profit = 0
   assert.match(report(c), /商业 ROI -100%/)
   c.profit = null
-  assert.match(report(c), /未提供可归因增量毛利/)
+  assert.match(report(c), /还没填活动带来的新增毛利/)
   c.profit = 150
   p.cost = null
   assert.match(report(c), /商业 ROI 暂不计算，部分费用未知/)
@@ -134,7 +137,7 @@ test('空活动与本地采集状态均不虚构 API 调用或商业结果', () 
   assert.match(report(c), /CSV 模式不发起 API 请求/)
   assert.match(report(c), /未收录评论正文/)
   const local = report(fixture({ source: 'api', platforms: ['Mastodon'] }))
-  assert.match(local, /以本地采集器为准/)
+  assert.match(local, /请在电脑助手中查看/)
   assert.doesNotMatch(local, /模拟调用|Demo Data|NaN|undefined|Infinity/)
 })
 
@@ -154,17 +157,17 @@ test('延迟阅读按查询时刻归档，不挤入最新一期、成本分母�
   assert.deepEqual(series(c,[p],'reads').map(v=>v.n),[100,150,null])
   assert.deepEqual(series(c,[p],'reads','delta').map(v=>v.n),[null,50,null])
   const text = report(c)
-  assert.match(text,/本期没有有效阅读观测/)
+  assert.match(text,/这个时段没有查到阅读量/)
   assert.match(text,/该平台合计 \| — \(0\/1\) \| 20 \(1\/1\)/)
-  assert.match(text,/T00:00:00.000Z \| 100 \(1\/1\) \| — \(0\/1\)/)
-  assert.match(text,/T01:00:00.000Z \| 150 \(1\/1\) \| 10 \(1\/1\)/)
-  assert.match(text,/T02:00:00.000Z \| — \(0\/1\) \| 20 \(1\/1\)/)
+  assert.match(text,/ 00:00:00 \| 100 \(1\/1\) \| — \(0\/1\)/)
+  assert.match(text,/ 01:00:00 \| 150 \(1\/1\) \| 10 \(1\/1\)/)
+  assert.match(text,/ 02:00:00 \| — \(0\/1\) \| 20 \(1\/1\)/)
   assert.doesNotMatch(text,/小红书 \| 阅读量 \| 1\/1/)
   assert.deepEqual(c,before)
   p.samples = [observation(2,{reads:150,readAt:at(1.75)})]
   const delayedOnly = report(c)
-  assert.match(delayedOnly,/最新采样时段没有可用观测/)
-  assert.match(delayedOnly,/T01:00:00.000Z \| 150 \(1\/1\)/)
+  assert.match(delayedOnly,/最近一个时段没有可用的数据/)
+  assert.match(delayedOnly,/ 01:00:00 \| 150 \(1\/1\)/)
   assert.doesNotMatch(delayedOnly,/小红书 \| 阅读量 \| 1\/1/)
 })
 
@@ -182,7 +185,7 @@ test('同一期两路观测独立取最新，重复回传不替换较新的阅�
   assert.equal(summary(current,'likes').n,27)
   assert.deepEqual(series(c,[p],'reads','delta').map(v=>v.n),[null,80])
   assert.equal(efficiency(c,'小红书','reads').value,160)
-  assert.match(report(c),/本期阅读查询时间为 2024-02-29T01:24:00.000Z/)
+  assert.match(report(c),/本时段的阅读量查询时间为 2024-02-29 01:24:00/)
   p.samples.push(observation(1.9,{reads:180,readAt:at(1.4)}))
   assert.equal(summary(cohort(c,[p]),'reads').n,null)
   assert.equal(series(c,[p],'reads','delta').at(-1).n,null)
