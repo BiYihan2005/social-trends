@@ -1,0 +1,238 @@
+import { encode } from './csv.mjs'
+import {
+  clock, cohort, costs, efficiency, fans, fmt, iso, kinds, label, last, latest,
+  metrics, money, ranking, series, states, status, summary
+} from './core.mjs'
+
+const simulated = c => c.source === 'mock' || c.demo
+const dataset = c => simulated(c) ? 'Demo Data' : 'User Data'
+const date = t => t == null ? '—' : iso(t)
+const span = (a, b) => a === b ? date(a) : date(a) + ' 至 ' + date(b)
+const kindName = p => Object.hasOwn(kinds, p.kind) ? kinds[p.kind] : kinds.unknown
+const keys = Object.keys(metrics)
+
+// Emit only explicitly selected fields. Keep user text on one line and prevent
+// active Markdown, table breaks, raw HTML and invisible direction overrides.
+function plain(value) {
+  return String(value ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu, ' ')
+    .replace(/(?:bearer\s+|(?:api[_-]?key|(?:access[_-]?)?token|password|secret|authorization)\s*[:=]\s*(?:bearer\s+|basic\s+)?)[^\s,，]+/gi, '[已隐藏]')
+    .trim()
+}
+function md(value) {
+  return plain(value)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('\\', '&#92;').replaceAll('|', '&#124;').replaceAll('`', '&#96;')
+    .replaceAll('[', '&#91;').replaceAll(']', '&#93;')
+    .replaceAll('*', '&#42;').replaceAll('_', '&#95;').replaceAll('~', '&#126;')
+    .replace(/^(#{1,6}|[-=]+|\+)(?=\s|$)/, '\\$1').replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2')
+    .replace(/(https?|ftp):\/\//gi, '$1&#58;//') || '—'
+}
+
+function table(lines, header, rows) {
+  if (!rows.length) return
+  const add = row => lines.push('| ' + row.join(' | ') + ' |')
+  add(header)
+  add(header.map(() => '---'))
+  for (const row of rows) add(row)
+  lines.push('')
+}
+
+const workflow = f => f.done ? '已处理' : f.flag ? '待回复' : '未标记'
+const feedbackRows = c => c.posts.flatMap(p => p.feedback.map(f => ({ p, f })))
+
+export function commentCSV(c) {
+  const rows = [['dataset', 'campaign', 'platform', 'url', 'account', 'title', 'kind', 'collectedAt',
+    'comment', 'topics', 'tone', 'workflow', 'reviewed']]
+  for (const { p, f } of feedbackRows(c)) {
+    rows.push([dataset(c), plain(c.name), plain(p.platform), plain(p.url), plain(p.account),
+      plain(p.title), kindName(p), date(f.t), plain(f.text), plain(f.topics.join(' / ')),
+      plain(f.tone), workflow(f), f.reviewed ? '是' : '否'])
+  }
+  return encode(rows)
+}
+
+function groupData(c, platform) {
+  const posts = c.posts.filter(p => p.platform === platform)
+  const current = cohort(c, posts)
+  const times = current.flatMap(p => latest(p) ? [latest(p).t] : [])
+  const end = times.length ? Math.max(...times) : null
+  const present = keys.filter(k => posts.some(p => p.samples.some(s => s[k] != null)))
+  const ranked = ranking(c, platform, 'score', current).filter(r => r.n != null)
+  return { platform, posts, current, times, end, present, ranked }
+}
+
+function breakdown(lines, c, group, ref) {
+  const { platform, posts, current, times, present, ranked } = group
+  lines.push('### ' + md(platform), '')
+  if (!posts.length) { lines.push('该平台尚未登记帖子。', ''); return }
+  if (!times.length) { lines.push('已登记 ' + posts.length + ' 帖，暂无指标快照。', ''); return }
+  lines.push('本期覆盖 ' + times.length + '/' + posts.length + ' 帖，实际采样时间为 ' +
+    span(Math.min(...times), Math.max(...times)) + '。', '')
+  if (present.length) {
+    const rows = []
+    const add = (name, subset) => {
+      if (!subset.length) return
+      const cells = present.map(k => {
+        const { n, count } = summary(subset, k)
+        return fmt(n) + ' (' + count + '/' + subset.length + ')'
+      })
+      rows.push([name, ...cells])
+    }
+    add('该平台合计', current)
+    for (const [key, name] of Object.entries(kinds)) add(name, current.filter(p => p.kind === key))
+    table(lines, ['内容类型', ...present.map(k => metrics[k])], rows)
+  }
+  lines.push('**同平台评分榜**', '')
+  if (!ranked.length) lines.push('本期没有同时具备所有计分字段的帖子。', '')
+  else {
+    let rank = 0
+    table(lines, ['名次', '帖子', '账号', '评分', '采样时间'], ranked.map(({ p, n }, i) => {
+      if (!i || n !== ranked[i - 1].n) rank = i + 1
+      return [rank, ref(p) + ' ' + md(label(p)), md(p.account), fmt(n), date(latest(p).t)]
+    }))
+  }
+
+  const accounts = fans(posts).filter(g => g.data.length)
+  if (accounts.length) {
+    lines.push('**账号粉丝变化**', '', '相同账号同一时刻的粉丝数只取一次。来源冲突时留空，变化不能直接归因于本次活动。', '')
+    table(lines, ['账号', '首末采样', '首值', '末值', '净变化'], accounts.map(g => {
+      const a = g.data[0], b = last(g.data)
+      const delta = a.t < b.t && a.n != null && b.n != null ? b.n - a.n : null
+      return [md(g.account), span(a.t, b.t), fmt(a.n), fmt(b.n), fmt(delta)]
+    }))
+  }
+  if (!present.length) return
+
+  lines.push('**历史趋势**', '')
+  const timeline = new Map()
+  for (const k of present) {
+    for (const point of series(c, posts, k)) {
+      if (!timeline.has(point.t)) timeline.set(point.t, [date(point.t)])
+      timeline.get(point.t).push(fmt(point.n) + ' (' + point.count + '/' + posts.length + ')')
+    }
+  }
+  table(lines, ['时段起点', ...present.map(k => metrics[k])], [...timeline.values()])
+}
+
+function expenses(lines, c, groups, info) {
+  lines.push('## 费用与商业回报', '',
+    '预算 ' + money(c.budget) + '，已知费用 ' + money(info.known) + '，其中其他费用 ' + money(c.extra) + '。' +
+    '付费合作或类型待确认的帖子中，' + info.missing + ' 帖缺费用。', '',
+    '商业 ROI =（可归因增量毛利 − 活动总成本）÷ 活动总成本 × 100%。增量毛利按扣除本次活动成本前的金额填写。', '')
+  const gaps = []
+  if (c.profit == null) gaps.push('未提供可归因增量毛利')
+  if (!c.confirmed) gaps.push('归因或成本范围尚未确认')
+  if (info.missing) gaps.push('部分费用未知')
+  if (!(info.known > 0)) gaps.push('没有正的成本分母')
+  lines.push('可归因增量毛利 ' + money(c.profit) + '。商业 ROI ' +
+    (info.roi == null ? '暂不计算，' + gaps.join('、') : fmt(info.roi) + '%' + (simulated(c) ? '（仅为模拟演算）' : '')) + '。', '',
+    '### 传播成本效率', '',
+    '仅纳入该平台本期已填正费用且具备对应累计指标的帖子。单位成本 = 入样帖子费用之和 ÷ 对应累计量之和。分母为零时留空。未分摊其他费用，不能据此推断销售转化。', '')
+  const rows = []
+  for (const g of groups) {
+    const eligible = g.posts.filter(p => p.cost > 0).length
+    for (const k of g.present) {
+      const { count, spend, value, unit } = efficiency(c, g.platform, k)
+      if (!count) continue
+      const unitText = unit == null ? '—' : '¥' + unit.toLocaleString('en-US', { maximumSignificantDigits: 8 })
+      rows.push([md(g.platform), metrics[k], count + '/' + eligible, money(spend), fmt(value), unitText, unit == null ? '—' : money(1000 * unit)])
+    }
+  }
+  if (rows.length) table(lines, ['平台', '指标', '入样/有费用', '入样费用', '对应累计量', '单位成本', '每千单位成本'], rows)
+  else lines.push('暂无可计算的费用与指标配对。', '')
+}
+
+function comments(lines, items, pending, ref) {
+  lines.push('## 评论与用户反馈', '')
+  if (!items.length) { lines.push('未收录评论正文。平台返回的评论总数不能代替实际样本。', ''); return }
+  const topics = new Map(), tones = new Map()
+  for (const { f } of items) {
+    for (const topic of f.topics) topics.set(topic, (topics.get(topic) || 0) + 1)
+    tones.set(f.tone, (tones.get(f.tone) || 0) + 1)
+  }
+  const counts = map => [...map].sort((a, b) => b[1] - a[1]).map(([k, n]) => md(k) + ' ' + n).join('，')
+  lines.push('共收录 ' + items.length + ' 条评论样本，已人工复核 ' + items.filter(x => x.f.reviewed).length +
+    ' 条，待回复 ' + pending.length + ' 条。关键词规则提供初步分类，单条可命中多个主题。样本分布不能外推为全体用户态度。', '',
+    '- 讨论主题　' + counts(topics), '- 情绪标记　' + counts(tones), '',
+    '### 样本原话与跟进', '', '待回复优先。同一组内按最近采集时间排列。', '')
+  const priority = x => Number(x.f.flag && !x.f.done)
+  const sorted = items.slice().sort((a, b) => priority(b) - priority(a) || b.f.t - a.f.t)
+  table(lines, ['跟进', '帖子', '采集时间', '主题', '情绪', '人工复核', '评论原文'],
+    sorted.map(({ p, f }) => [workflow(f), ref(p), date(f.t), md(f.topics.join('、')), md(f.tone), f.reviewed ? '是' : '否', md(f.text)]))
+}
+
+export function report(c) {
+  const groups = c.platforms.map(platform => groupData(c, platform))
+  const refs = new Map(c.posts.map((p, i) => [p.id, 'P' + String(i + 1).padStart(2, '0')]))
+  const ref = p => refs.get(p.id)
+  const info = costs(c)
+  const items = feedbackRows(c)
+  const pending = items.filter(({ f }) => f.flag && !f.done)
+  const failures = c.posts.filter(p => p.error)
+  const unknown = c.posts.filter(p => p.kind === 'unknown').length
+  const missing = c.posts.filter(p => !latest(p)).length
+  const nSamples = c.posts.reduce((n, p) => n + p.samples.length, 0)
+  const activeWeights = Object.entries(c.weights).filter(([, w]) => w > 0)
+  const formula = activeWeights.map(([k, w]) => (metrics[k] ?? md(k)) + ' × ' + fmt(w)).join(' + ')
+  const source = simulated(c) ? 'Mock 模拟采集' : c.source === 'api' ? '本地 API 采集后导入' : 'CSV 文件导入'
+  const lines = [
+    '# ' + md(c.name) + ' · 传播复盘', '',
+    simulated(c) ? '> Demo Data · 模拟数据。帖子、评论、费用及结果仅供体验，不代表真实商业成果。'
+      : '> User Data · 用户提供的数据。转发前请复核评论、账号、费用与归因信息的分享权限。',
+    '', '本报告使用 UTC。生成时间为 ' + date(Date.now()) + '。' +
+      (simulated(c) ? '模拟时钟为 ' + date(clock(c)) + '。' : ''), '',
+    '## 结果摘要', '',
+    '已登记 ' + c.posts.length + ' 帖，获得 ' + nSamples + ' 个指标快照，收录 ' + items.length +
+    ' 条评论样本。' + pending.length + ' 条待回复，' + failures.length + ' 帖存在采集错误。', ''
+  ]
+  table(lines, ['平台', '最近观测', '本期覆盖', '可评分', '同平台最高分帖子'], groups.map(g => {
+    const top = g.ranked.filter(row => row.n === g.ranked[0].n)
+    return [md(g.platform), date(g.end), g.times.length + '/' + g.posts.length, g.ranked.length,
+      top.length ? top.map(row => ref(row.p)).join('、') + '（' + fmt(top[0].n) + ' 分）' : '—']
+  }))
+  lines.push('## 数据缺口与下一步', '')
+  if (!c.posts.length) lines.push('- 先登记首发与合作帖子，再按平台核对发布时间与同一时段的累计数。')
+  if (missing) lines.push('- ' + missing + ' 帖暂无快照。核对登记时间和监测窗口，未采到的值保持未知。')
+  if (failures.length) lines.push('- 先核实失败原因和剩余额度，再重试 ' + failures.map(ref).join('、') + '。')
+  if (unknown) lines.push('- ' + unknown + ' 帖的合作类型待确认。请向负责人核对，暂不归入自然传播。')
+  if (info.missing) lines.push('- 请补齐 ' + info.missing + ' 帖的费用后再核算总投入。')
+  if (info.roi == null) lines.push('- 商业回报证据不完整。核对销售归因、增量毛利与完整成本，再评估是否追加投入。')
+  if (pending.length) lines.push('- 优先复核 ' + pending.length + ' 条待回复样本，区分需要答疑的问题与应提交给产品团队的反馈。')
+  for (const g of groups) {
+    const unscored = g.posts.length - g.ranked.length
+    if (unscored) lines.push('- ' + md(g.platform) + ' 有 ' + unscored + ' 帖本期无法评分。请检查采样时间和正权重指标是否齐全。')
+  }
+  if (groups.some(g => g.ranked.length)) lines.push('- 对照同平台高分帖的发布时长、合作方式和投流区间，再决定是否复用内容形式。')
+  lines.push('', '## 活动与监测设置', '',
+    '- 品牌与产品　' + md(c.brand) + ' / ' + md(c.product),
+    '- 主题　' + md(c.topic), '- 说明　' + md(c.brief), '- 官方账号　' + md(c.official),
+    '- 关键词　' + md(c.keywords), '- 目标平台　' + c.platforms.map(md).join('、'),
+    '- 活动周期　' + span(c.launch, c.finish), '- 监测窗口　' + span(c.start, c.end),
+    '- 来源　' + source, '- 页面状态　' + states[status(c)] + '，采样间隔 ' + c.intervalMinutes + ' 分钟',
+    simulated(c) ? '- 模拟调用　' + c.calls + ' / ' + c.maxCalls + '，未消耗第三方额度' :
+      c.source === 'api' ? '- 本地调用上限　' + c.maxCalls + ' 次。实际调用量、任务状态和重试以本地采集器为准，网页没有同步权限。'
+        : '- CSV 模式不发起 API 请求。', '',
+    '## 分平台传播效果', '',
+    '各平台独立取最近有快照的采样时段，从监测起点每 ' + c.intervalMinutes +
+      ' 分钟划分一段。每帖每段只用最后一笔观测，不沿用旧时段数值。括号为有该指标的帖子数 / 该组全部登记帖数，包括尚未发布的帖子。', '',
+    '表内是有样本部分的累计量。覆盖变化会影响总量，不直接用相邻总量之差推断净增长。无快照时段省略，缺失值标为“—”。不跨平台相加，不合并浏览、阅读与曝光。', '',
+    formula ? '**单帖评分** = 100 × min(1, (' + formula + ') ÷ ' + fmt(c.target) + ')。缺少任一正权重指标不评分，零权重指标不参与。'
+      : '所有权重均为零，本次不评分。', '')
+  for (const group of groups) breakdown(lines, c, group, ref)
+  expenses(lines, c, groups, info)
+  comments(lines, items, pending, ref)
+  lines.push('## 复盘备注', '', md(c.note), '', '## 帖子与监测记录', '',
+    '帖子清单中的末次采样为各自的实际观测时间。投流时段来自人工登记，与投流重叠的增量不能直接归为自然增长。', '')
+  table(lines, ['编号', '平台', '帖子', '账号', '类型', '合作方式', '费用', '投流时段', '原帖'],
+    c.posts.map(p => [ref(p), md(p.platform), md(label(p)), md(p.account), kindName(p), md(p.deal),
+      money(p.cost), span(p.boostFrom, p.boostTo), '`' + plain(p.url).replaceAll('`', '%60').replaceAll('|', '%7C').replaceAll('<', '%3C').replaceAll('>', '%3E') + '`']))
+  table(lines, ['编号', '发布', '登记', '末次采样', '快照数', '错误', '重试时间'],
+    c.posts.map(p => [ref(p), date(p.published), date(p.registered), date(latest(p)?.t), p.samples.length,
+      p.error ? (simulated(c) && p.error.includes('429') ? '模拟限流 HTTP 429' : '采集失败') : '—', date(p.retryAt)]))
+  if (c.log.length) {
+    lines.push('### 已保留的页面操作记录', '')
+    table(lines, ['时间', '操作'], c.log.map(event => [date(event.at), md(event.action)]))
+  }
+  lines.push(dataset(c) + ' · Social Trends', '')
+  return lines.join('\n')
+}
