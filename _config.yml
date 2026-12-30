@@ -10,3 +10,5 @@ exclude:
   - SECURITY.md
   - LICENSE
   - .env.example
+  - cloud
+  - wrangler.toml
