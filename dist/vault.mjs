@@ -17,7 +17,7 @@ export async function save(pass,data,revision){
   const key=await derive(pass,salt)
   const sealed=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(data)))
   const result=[salt,iv,new Uint8Array(sealed)].map(base64).join('.')
-  if(saved()!==revision)throw new Error('工作区在另一标签页已变更。请保留当前页，先导出报告。')
+  if(saved()!==revision)throw new Error('另一标签页已更新存档，本次没有覆盖。请保留当前页，先导出报告和表格。')
   localStorage.setItem(slot,result)
   return result
 }
@@ -31,6 +31,6 @@ export async function unlock(pass,revision){
 }
 export async function erase(pass,revision){
   await unlock(pass,revision)
-  if(saved()!==revision)throw new Error('工作区已变更')
+  if(saved()!==revision)throw new Error('本机存档刚刚有更新，未删除。请核对最新版本后再试。')
   localStorage.removeItem(slot)
 }
