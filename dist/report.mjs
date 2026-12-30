@@ -1,6 +1,7 @@
 import { encode } from './csv.mjs'
+import { facts, fanRange } from './channels.mjs'
 import {
-  clock, cohort, costs, efficiency, fans, fmt, iso, kinds, label, last, latest,
+  spend, clock, cohort, costs, efficiency, fmt, iso, kinds, label, last, latest, windowEnd,
   metrics, money, ranking, series, states, status, summary
 } from './core.mjs'
 
@@ -42,11 +43,11 @@ const feedbackRows = c => c.posts.flatMap(p => p.feedback.map(f => ({ p, f })))
 
 export function commentCSV(c) {
   const rows = [['dataset', 'campaign', 'platform', 'url', 'account', 'title', 'kind', 'collectedAt',
-    'comment', 'topics', 'tone', 'workflow', 'reviewed']]
+    'comment', 'topics', 'tone', 'workflow', 'reviewed', 'commentLikes', 'irony']]
   for (const { p, f } of feedbackRows(c)) {
     rows.push([dataset(c), plain(c.name), plain(p.platform), plain(p.url), plain(p.account),
       plain(p.title), kindName(p), date(f.t), plain(f.text), plain(f.topics.join(' / ')),
-      plain(f.tone), workflow(f), f.reviewed ? '是' : '否'])
+      plain(f.tone), workflow(f), f.reviewed ? '是' : '否', Number.isSafeInteger(f.likes) ? f.likes : null, f.irony == null ? '' : f.irony ? '是' : '否'])
   }
   return encode(rows)
 }
@@ -54,20 +55,61 @@ export function commentCSV(c) {
 function groupData(c, platform) {
   const posts = c.posts.filter(p => p.platform === platform)
   const current = cohort(c, posts)
-  const times = current.flatMap(p => latest(p) ? [latest(p).t] : [])
-  const end = times.length ? Math.max(...times) : null
+  const times = current.flatMap(p => latest(p) ? [Math.max(latest(p).t, latest(p).readAt ?? -Infinity)] : [])
+  const end = posts.reduce((t,p) => latest(p) ? Math.max(t ?? -Infinity, latest(p).t) : t, null)
   const present = keys.filter(k => posts.some(p => p.samples.some(s => s[k] != null)))
   const ranked = ranking(c, platform, 'score', current).filter(r => r.n != null)
   return { platform, posts, current, times, end, present, ranked }
+}
+
+function platformNotes(lines, c, platform, current) {
+  const items = current.map(p => ({ p, ...facts(c, p) }))
+  if (platform === '小红书') {
+    const reads = summary(current, 'reads')
+    lines.push(reads.count
+      ? '本期阅读查询时间为 ' + span(reads.from, reads.to) + '，覆盖 ' + reads.count + '/' + current.length + ' 篇笔记。'
+      : '本期没有有效阅读观测。此前的阅读数只保留在对应的历史时段。', '',
+      '阅读按独立查询时间分期，分享和点赞按互动采样时间分期。浏览量单列，不补入阅读量。', '')
+    const paired = items.filter(f => f.likes != null && f.extra != null)
+    const likes = paired.reduce((n,f) => n + f.likes, 0)
+    const saves = paired.reduce((n,f) => n + f.extra, 0)
+    if (paired.length) lines.push('同一批 ' + paired.length + ' 篇笔记获得 ' + fmt(likes) +
+      ' 次点赞、' + fmt(saves) + ' 次收藏。收藏与点赞之比为 ' + (likes ? fmt(100 * saves / likes) + '%' : '—') + '。', '')
+  } else if (platform === 'X') {
+    const paired = items.filter(f => f.spread != null)
+    lines.push('仅在同一快照中转发与引用均有值时才合并。转发加引用合计 ' +
+      (paired.length ? fmt(paired.reduce((n,f) => n + f.spread, 0)) : '—') + '，覆盖 ' +
+      paired.length + '/' + current.length + ' 帖。书签另列，互动次数无法还原转发关系。', '')
+  } else if (platform === '公众号') {
+    const accounts = new Map()
+    for (const f of items) {
+      if (!['paid','partner'].includes(f.p.kind) || !f.p.account || f.rate == null) continue
+      const row = accounts.get(f.p.account) || { n: 0, reads: 0, shares: 0 }
+      row.n++
+      row.reads += f.reach
+      row.shares += f.spread
+      accounts.set(f.p.account, row)
+    }
+    lines.push('每千次阅读分享数按合作账号汇总，仅配对同一时刻有正阅读量和已知分享数的文章。收藏、赞和在看分别统计。', '')
+    table(lines, ['合作账号', '配对文章', '阅读量', '分享量', '每千次阅读分享数'],
+      [...accounts].sort((a,b) => b[1].shares / b[1].reads - a[1].shares / a[1].reads)
+        .map(([name,r]) => [md(name),r.n,fmt(r.reads),fmt(r.shares),fmt(1000 * r.shares / r.reads)]))
+  } else if (platform === 'Mastodon' && c.source === 'api') {
+    lines.push('本地接口的点赞、评论与转发分别对应喜欢、回复和转嘟。无曝光量、阅读量或评论原文。', '')
+  }
 }
 
 function breakdown(lines, c, group, ref) {
   const { platform, posts, current, times, present, ranked } = group
   lines.push('### ' + md(platform), '')
   if (!posts.length) { lines.push('该平台尚未登记帖子。', ''); return }
-  if (!times.length) { lines.push('已登记 ' + posts.length + ' 帖，暂无指标快照。', ''); return }
-  lines.push('本期覆盖 ' + times.length + '/' + posts.length + ' 帖，实际采样时间为 ' +
-    span(Math.min(...times), Math.max(...times)) + '。', '')
+  if (!times.length) {
+    lines.push('已登记 ' + posts.length + ' 帖，' + (present.length ? '最新采样时段没有可用观测。' : '暂无指标快照。'), '')
+  } else {
+    lines.push('本期覆盖 ' + times.length + '/' + posts.length + ' 帖，每帖最近有效观测时间为 ' +
+      span(Math.min(...times), Math.max(...times)) + '。', '')
+  }
+  platformNotes(lines, c, platform, current)
   if (present.length) {
     const rows = []
     const add = (name, subset) => {
@@ -92,32 +134,33 @@ function breakdown(lines, c, group, ref) {
     }))
   }
 
-  const accounts = fans(posts).filter(g => g.data.length)
+  const accounts = fanRange(c, platform).filter(g => g.data.length)
   if (accounts.length) {
-    lines.push('**账号粉丝变化**', '', '相同账号同一时刻的粉丝数只取一次。来源冲突时留空，变化不能直接归因于本次活动。', '')
-    table(lines, ['账号', '首末采样', '首值', '末值', '净变化'], accounts.map(g => {
-      const a = g.data[0], b = last(g.data)
-      const delta = a.t < b.t && a.n != null && b.n != null ? b.n - a.n : null
-      return [md(g.account), span(a.t, b.t), fmt(a.n), fmt(b.n), fmt(delta)]
-    }))
+    lines.push('**官方账号粉丝变化**', '', '从本平台首帖发布至末帖发布后 ' + c.windowHours +
+      ' 小时，与活动监测窗口取交集。同一时刻的冲突值留空，净变化不能直接归因于本次活动。', '')
+    table(lines, ['官号', '观测窗口', '实际首末采样', '首值', '末值', '净变化'], accounts.map(g =>
+      [md(g.account), span(g.start,g.end), span(g.data[0].t,last(g.data).t),fmt(g.first),fmt(g.last),fmt(g.change)]))
   }
   if (!present.length) return
 
   lines.push('**历史趋势**', '')
+  // A delayed reading can create a time bucket absent from every interaction
+  // series. Join on the actual bucket key and keep each metric in its column.
   const timeline = new Map()
-  for (const k of present) {
+  present.forEach((k,i) => {
     for (const point of series(c, posts, k)) {
-      if (!timeline.has(point.t)) timeline.set(point.t, [date(point.t)])
-      timeline.get(point.t).push(fmt(point.n) + ' (' + point.count + '/' + posts.length + ')')
+      if (!timeline.has(point.t)) timeline.set(point.t, Array(present.length).fill('— (0/' + posts.length + ')'))
+      timeline.get(point.t)[i] = fmt(point.n) + ' (' + point.count + '/' + posts.length + ')'
     }
-  }
-  table(lines, ['时段起点', ...present.map(k => metrics[k])], [...timeline.values()])
+  })
+  table(lines, ['时段起点', ...present.map(k => metrics[k])],
+    [...timeline].sort(([a],[b]) => a-b).map(([t,cells]) => [date(t),...cells]))
 }
 
 function expenses(lines, c, groups, info) {
   lines.push('## 费用与商业回报', '',
     '预算 ' + money(c.budget) + '，已知费用 ' + money(info.known) + '，其中其他费用 ' + money(c.extra) + '。' +
-    '付费合作或类型待确认的帖子中，' + info.missing + ' 帖缺费用。', '',
+    '单帖合计只包含已登记的合作费与投流费。付费合作或类型待确认的帖子中，' + info.missing + ' 帖缺合作费。', '',
     '商业 ROI =（可归因增量毛利 − 活动总成本）÷ 活动总成本 × 100%。增量毛利按扣除本次活动成本前的金额填写。', '')
   const gaps = []
   if (c.profit == null) gaps.push('未提供可归因增量毛利')
@@ -130,7 +173,7 @@ function expenses(lines, c, groups, info) {
     '仅纳入该平台本期已填正费用且具备对应累计指标的帖子。单位成本 = 入样帖子费用之和 ÷ 对应累计量之和。分母为零时留空。未分摊其他费用，不能据此推断销售转化。', '')
   const rows = []
   for (const g of groups) {
-    const eligible = g.posts.filter(p => p.cost > 0).length
+    const eligible = g.posts.filter(p => spend(p) > 0).length
     for (const k of g.present) {
       const { count, spend, value, unit } = efficiency(c, g.platform, k)
       if (!count) continue
@@ -157,8 +200,9 @@ function comments(lines, items, pending, ref) {
     '### 样本原话与跟进', '', '待回复优先。同一组内按最近采集时间排列。', '')
   const priority = x => Number(x.f.flag && !x.f.done)
   const sorted = items.slice().sort((a, b) => priority(b) - priority(a) || b.f.t - a.f.t)
-  table(lines, ['跟进', '帖子', '采集时间', '主题', '情绪', '人工复核', '评论原文'],
-    sorted.map(({ p, f }) => [workflow(f), ref(p), date(f.t), md(f.topics.join('、')), md(f.tone), f.reviewed ? '是' : '否', md(f.text)]))
+  table(lines, ['跟进', '帖子', '平台', '采集时间', '主题', '情绪', '人工复核', '获赞', '反讽标记', '评论原文'],
+    sorted.map(({ p, f }) => [workflow(f), ref(p), md(p.platform), date(f.t), md(f.topics.join('、')), md(f.tone), f.reviewed ? '是' : '否',
+      fmt(f.likes), f.irony == null ? '—' : f.irony ? '是' : '否', md(f.text)]))
 }
 
 export function report(c) {
@@ -183,9 +227,10 @@ export function report(c) {
       (simulated(c) ? '模拟时钟为 ' + date(clock(c)) + '。' : ''), '',
     '## 结果摘要', '',
     '已登记 ' + c.posts.length + ' 帖，获得 ' + nSamples + ' 个指标快照，收录 ' + items.length +
-    ' 条评论样本。' + pending.length + ' 条待回复，' + failures.length + ' 帖存在采集错误。', ''
+    ' 条评论样本。' + pending.length + ' 条待回复。' + (simulated(c) ? failures.length + ' 帖存在模拟采集错误。' :
+      c.source === 'api' ? '网页只接收已导入的结果，无法判断本机任务是否报错。' : ''), ''
   ]
-  table(lines, ['平台', '最近观测', '本期覆盖', '可评分', '同平台最高分帖子'], groups.map(g => {
+  table(lines, ['平台', '最近采样批次', '本期覆盖', '可评分', '同平台最高分帖子'], groups.map(g => {
     const top = g.ranked.filter(row => row.n === g.ranked[0].n)
     return [md(g.platform), date(g.end), g.times.length + '/' + g.posts.length, g.ranked.length,
       top.length ? top.map(row => ref(row.p)).join('、') + '（' + fmt(top[0].n) + ' 分）' : '—']
@@ -209,12 +254,13 @@ export function report(c) {
     '- 关键词　' + md(c.keywords), '- 目标平台　' + c.platforms.map(md).join('、'),
     '- 活动周期　' + span(c.launch, c.finish), '- 监测窗口　' + span(c.start, c.end),
     '- 来源　' + source, '- 页面状态　' + states[status(c)] + '，采样间隔 ' + c.intervalMinutes + ' 分钟',
+    '- 单帖跟踪　自发布起 ' + (c.windowHours ?? 48) + ' 小时，发布时间未知时暂按登记时间起算，最迟到活动监测截止。',
     simulated(c) ? '- 模拟调用　' + c.calls + ' / ' + c.maxCalls + '，未消耗第三方额度' :
       c.source === 'api' ? '- 本地调用上限　' + c.maxCalls + ' 次。实际调用量、任务状态和重试以本地采集器为准，网页没有同步权限。'
         : '- CSV 模式不发起 API 请求。', '',
     '## 分平台传播效果', '',
     '各平台独立取最近有快照的采样时段，从监测起点每 ' + c.intervalMinutes +
-      ' 分钟划分一段。每帖每段只用最后一笔观测，不沿用旧时段数值。括号为有该指标的帖子数 / 该组全部登记帖数，包括尚未发布的帖子。', '',
+      ' 分钟划分一段。每帖每段取最后一笔观测，小红书阅读与互动独立取值，不沿用旧时段数值。括号为有该指标的帖子数 / 该组全部登记帖数，包括尚未发布的帖子。', '',
     '表内是有样本部分的累计量。覆盖变化会影响总量，不直接用相邻总量之差推断净增长。无快照时段省略，缺失值标为“—”。不跨平台相加，不合并浏览、阅读与曝光。', '',
     formula ? '**单帖评分** = 100 × min(1, (' + formula + ') ÷ ' + fmt(c.target) + ')。缺少任一正权重指标不评分，零权重指标不参与。'
       : '所有权重均为零，本次不评分。', '')
@@ -223,11 +269,11 @@ export function report(c) {
   comments(lines, items, pending, ref)
   lines.push('## 复盘备注', '', md(c.note), '', '## 帖子与监测记录', '',
     '帖子清单中的末次采样为各自的实际观测时间。投流时段来自人工登记，与投流重叠的增量不能直接归为自然增长。', '')
-  table(lines, ['编号', '平台', '帖子', '账号', '类型', '合作方式', '费用', '投流时段', '原帖'],
+  table(lines, ['编号', '平台', '帖子', '账号', '类型', '合作方式', '合作费', '投流费', '合计', '投流时段', '原帖'],
     c.posts.map(p => [ref(p), md(p.platform), md(label(p)), md(p.account), kindName(p), md(p.deal),
-      money(p.cost), span(p.boostFrom, p.boostTo), '`' + plain(p.url).replaceAll('`', '%60').replaceAll('|', '%7C').replaceAll('<', '%3C').replaceAll('>', '%3E') + '`']))
-  table(lines, ['编号', '发布', '登记', '末次采样', '快照数', '错误', '重试时间'],
-    c.posts.map(p => [ref(p), date(p.published), date(p.registered), date(latest(p)?.t), p.samples.length,
+      money(p.cost), money(p.boost), money(spend(p)), span(p.boostFrom, p.boostTo), '`' + plain(p.url).replaceAll('`', '%60').replaceAll('|', '%7C').replaceAll('<', '%3C').replaceAll('>', '%3E') + '`']))
+  table(lines, ['编号', '发布', '登记', '计划截止', '末次采样', '末次阅读查询', '快照数', '已知错误', '重试时间'],
+    c.posts.map(p => [ref(p), date(p.published), date(p.registered), date(windowEnd(c,p)), date(latest(p)?.t), date(facts(c,p).readAt), p.samples.length,
       p.error ? (simulated(c) && p.error.includes('429') ? '模拟限流 HTTP 429' : '采集失败') : '—', date(p.retryAt)]))
   if (c.log.length) {
     lines.push('### 已保留的页面操作记录', '')
