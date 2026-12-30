@@ -5,6 +5,19 @@ const fields = [
   'quotes', 'bookmarks', 'wow', 'boost', 'followers', 'readAt', 'comment', 'commentId', 'provider'
 ]
 export const template = fields.join(',')
+const chinese = new Map(Object.entries({
+  '平台':'platform','帖子链接':'url','记录时间（北京时间）':'collectedAt','账号':'account','标题':'title',
+  '阅读量':'reads','曝光量':'impressions','浏览量':'views','点赞':'likes','评论数':'comments','收藏':'saves',
+  '分享':'shares','转发':'reposts','引用':'quotes','书签':'bookmarks','在看':'wow','合作费':'cost',
+  '投流费':'boost','留言原文':'comment','发布时间（北京时间）':'publishedAt','粉丝数':'followers'
+}))
+export const sheet=[...chinese.keys()].join(',')+'\r\n'
+function inBeijing(cell){
+  const m=cell.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if(!m)return cell
+  const pad=v=>v.padStart(2,'0')
+  return m[1]+'-'+pad(m[2])+'-'+pad(m[3])+'T'+pad(m[4])+':'+m[5]+':'+(m[6]||'00')+'+08:00'
+}
 const numbers = fields.slice(fields.indexOf('cost'), fields.indexOf('followers') + 1)
 const required = ['platform', 'url', 'collectedAt']
 const kindValues = ['paid', 'partner', 'organic', 'official', 'unknown']
@@ -177,7 +190,8 @@ function validate(header, row) {
     check(item.publishedAt <= item.collectedAt, '采集时间早于发布时间')
   }
   check(!item.kind || kindValues.includes(item.kind), '内容类型无效')
-  check(!item.provider || (item.provider === 'mastodon' && item.platform === 'Mastodon' &&
+  check(!item.provider || (['小红书','公众号'].includes(item.platform)&&item.provider==='tikhub') ||
+    (item.platform==='X'&&['xpoz','twittrapi'].includes(item.provider)) || (item.provider === 'mastodon' && item.platform === 'Mastodon' &&
     item.url.startsWith('https://mastodon.social/@')), '不支持该数据来源或平台不匹配')
   for (const key of numbers) {
     const value = item[key]
@@ -196,17 +210,22 @@ export function parse(text) {
   check(typeof text === 'string' && text.length <= maxBytes && new TextEncoder().encode(text).length <= maxBytes,
     'CSV 文件不能超过 2 MiB')
   check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(text), '请使用 UTF-8 文本并移除控制字符')
-  let header
+  let header, localTimes=[]
   const rows = []
   for (const row of records(text.replace(/^\uFEFF/, ''))) {
     if (!header) {
-      header = row.map(key => key.trim())
+      header = row.map((key,i)=>{
+        const name=key.trim(), field=chinese.get(name)
+        if(field==='publishedAt'||field==='collectedAt')localTimes.push(i)
+        return field||name
+      })
       check(header.every(key => fields.includes(key)) && new Set(header).size === header.length,
         '含模板外或重复列，请移除敏感信息并按模板填写')
-      check(required.every(key => header.includes(key)), '表头须含 platform、url、collectedAt')
+      check(required.every(key => header.includes(key)), '表头须含平台、帖子链接、记录时间（北京时间），或 platform、url、collectedAt')
       continue
     }
     check(rows.length < maxRows, '每次最多导入 5000 条数据')
+    for(const index of localTimes)if(row[index])row[index]=inBeijing(row[index])
     try { rows.push(validate(header, row)) }
     catch (error) {
       const detail = error.constructor === Error ? error.message : '记录格式无效'
