@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+*.db*
+*.sqlite*
+**/__pycache__/
+*.py[cod]
+*.stvault
+*.log
+*.csv
+*.zip
+.DS_Store
+plan.json
+node_modules/
+.venv/
+.sites-runtime/
+.openai/*local*
