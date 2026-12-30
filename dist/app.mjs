@@ -1,4 +1,5 @@
-import {aiHelp} from './guide.mjs'
+import {account,hosted,cloudClient} from './cloud.mjs'
+import {aiHelp,setupGuide} from './guide.mjs'
 import {renderMonitor,bindPlots,bj} from './monitor.mjs'
 import {facts} from './channels.mjs'
 import {money,windowEnd} from './core.mjs'
@@ -61,7 +62,7 @@ function showError(e){
   else notify(msg)
 }
 function dismiss(){dialog.close();dialog.replaceChildren()}
-function show(title,content,submit='',callback=null,wide=false){
+function show(title,content,submit='',callback=null,wide=false,credentialForm=false){
   dialog.className=wide?'large':''
   dialog.innerHTML=`<form autocomplete="off"><div class="modalhead"><h2 id="sheet-title">${h(title)}</h2>${actionIcon('close','关闭','close')}</div>
     <div class="modalbody">${content}</div><div class="error" role="alert"></div>
@@ -71,13 +72,14 @@ function show(title,content,submit='',callback=null,wide=false){
     e.preventDefault()
     if(!callback)return
     const data=new FormData(form)
+    if(credentialForm)form.reset()
     const submitButton=form.querySelector('[type=submit]')
     if(form.inert)return
     form.inert=true
     submitButton.disabled=true
     try{
       for(const [key,value] of data){
-        if(typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value,key),'请先移除凭据和授权信息。')
+        if(!credentialForm&&typeof value==='string'&&!['pass','again'].includes(key))valid(!looksSensitive(value,key),'请先移除凭据和授权信息。')
       }
       const result=await callback(data)
       if(dialog.contains(form)){
@@ -95,6 +97,28 @@ dialog.oncancel=e=>{
   if(dialog.querySelector('form')?.inert)e.preventDefault()
   else dialog.replaceChildren()
 }
+const portal=cloudClient({
+  show,fail:showError,notify,
+  openSetup:()=>show('网页自动采集',setupGuide()),
+  busy:()=>dialog.open||document.hidden||!!document.activeElement?.matches('input,select,textarea'),
+  reset(){
+    dismiss()
+    campaigns=[makeDemo()];dirty=false;revision=null;clearTimeout(timer);toast.replaceChildren();toast.className=''
+    c=campaigns[0];positions.clear();resetView(true);redraw()
+  },
+  apply(records,op){
+    if(records){
+      if(op==='login'){campaigns=[makeDemo()];dirty=false;positions.clear();c=campaigns[0];resetView(true)}
+      const ids=new Set(records.map(x=>x.id))
+      const current=c
+      campaigns=[...campaigns.filter(x=>!x.cloud&&!ids.has(x.id)),...records]
+      c=campaigns.find(x=>x.id===current.id)||campaigns[0]
+      if(!c.platforms.includes(s.platform)||c.id!==current.id)resetView(true)
+      if(op==='start'&&c.cloud){resetView();dirty=campaigns.some(x=>!x.demo&&!x.cloud)}
+    }
+    redraw()
+  }
+})
 function update(newValue){
   campaigns[campaigns.indexOf(c)]=newValue;c=newValue
   if(!c.demo)dirty=true
@@ -104,12 +128,17 @@ function switchTo(next,home=false){
   dismiss();c=next;resetView(home);redraw();window.scrollTo(0,0)
 }
 function edit(create,initial){
-  const model=create?campaign({platforms:['X','公众号','小红书'],source:initial||'csv',maxCalls:initial==='api'?20:1000}):structuredClone(c)
+  if(hosted&&!account.ready&&create)return portal.menu()
+  const model=create?campaign({platforms:['X','公众号','小红书'],source:initial||(hosted?'api':'csv'),maxCalls:hosted?1:initial==='api'?20:1000}):structuredClone(c)
   show(create?'创建我的 Campaign':'活动设置',configFields(model,create),create?'创建活动':'保存设置',fd=>{
+    if(create&&fd.get('source')==='portal')return portal.menu()
     const next=readCampaign(structuredClone(model),fd,create)
     valid(!campaigns.some(item=>item.id!==next.id&&item.name.toLowerCase()===next.name.toLowerCase()),'宣发主题已存在，请换一个名称')
+    if(next.cloud)return portal.start(next)
     if(create){campaigns.push(next);c=next;dirty=true;resetView()}
     else{update(next);if(!c.platforms.includes(s.platform))resetView()}
+    if(hosted&&next.source==='api')return '活动草稿已创建。添加帖子后请确认开始采集。'
+    if(hosted)return '这类活动仅在本页保留，请在退出前导出。'
     return create?'活动已创建。关闭或刷新前，请在工作区加密保存。':'已更新本活动的设置'
   },true)
   const select=dialog.querySelector('[name=source]')
@@ -117,9 +146,16 @@ function edit(create,initial){
     const source=select?.value||model.source
     const legacy=!create&&model.platforms[0]==='Mastodon'
     const api=source==='api'&&!legacy
+    const portalOnly=source==='portal'
+    dialog.querySelector('[name=name]').required=!portalOnly
+    const heading=dialog.querySelector('details.advanced')
+    if(heading)heading.hidden=portalOnly
+    const primary=dialog.querySelector('[type=submit]')
+    if(create)primary.textContent=portalOnly?'查看开通步骤':'创建活动'
     dialog.querySelector('#sourcehint').textContent={
-      api:'网页只做计划。密钥稍后在你电脑上的助手里填写，点确认前不会产生费用。',
-      mock:'只用虚构数据练习。每点一次模拟刷新，时间就往前走一轮。',
+      portal:'公开站只演示，真实采集需要团队专属网址。无需在这里填写活动名或密钥。',
+      api:hosted?'先登记帖子，再确认启动。按服务商账单计费，任务会在关页后继续。':'网页只做计划。密钥稍后在你电脑上的助手里填写，点确认前不会产生费用。',
+      mock:'使用 demo 示例练习。每点一次模拟刷新，时间就往前走一轮。',
       csv:'建好后再选文件。不用开通服务，首次导入时可按表格日期调整监测时间。'
     }[source]
     const apiFields=dialog.querySelector('#apiFields')
@@ -146,7 +182,9 @@ function editPost(id,quick){
   show(id?'编辑帖子':'添加帖子',fieldsPost(c,s.platform,p),'保存帖子',fd=>{
     valid(copy.state!=='ended'||p,'活动已结束，不能新增监测任务')
     if(!p){const pl=detect(fd.get('url'));valid(!pl||pl===fd.get('platform'),'链接与所选平台不一致，请先核对平台设置')}
-    readPost(copy,p,fd);validate(copy);update(copy)
+    readPost(copy,p,fd);validate(copy)
+    if(c.cloud)return portal.start(copy)
+    update(copy)
     s.platform=p?.platform||fd.get('platform');s.kind='all'
     if(!p&&s.page!=='manage'){s.all=true;s.mode='total';s.page='trends';window.scrollTo(0,0)}
     return '已保存帖子'
@@ -160,10 +198,11 @@ function download(name,data,type='text/csv'){
   a.href=href;a.click();setTimeout(()=>URL.revokeObjectURL(href),15000)
 }
 function list(){
-  show('全部活动',campaigns.map(item=>`<button class="project" data-act="open:${item.id}"><span>${h(item.name)}<small>${item.platforms.length} 个平台 · ${item.posts.length} 篇帖子 · ${item.source==='mock'?item.calls+' 次模拟调用':item.source==='api'?'本地 API 计划':'CSV 导入'}</small></span>${flags(item)}${stateBadge(item)}</button>`).join('')+
+  show('全部活动',campaigns.map(item=>`<button class="project" data-act="open:${item.id}"><span>${h(item.name)}<small>${item.platforms.length} 个平台 · ${item.posts.length} 篇帖子 · ${item.source==='mock'?item.calls+' 次模拟调用':item.source==='api'?hosted?(item.cloud?'网页自动采集':'未启动的草稿'):'本地 API 计划':'CSV 导入'}</small></span>${flags(item)}${stateBadge(item)}</button>`).join('')+
     `<div class="actions flow">${btn('create','创建我的 Campaign','add','primary')}${btn('save','工作区','vault')}</div>`+hint('示例始终单独运行。自建活动默认保存在内存，关页前请加密保存。'))
 }
 function workspace(){
+  if(hosted)return portal.menu()
   const existing=vault.saved()
   const canSave=(!existing||revision===existing)&&campaigns.length>1
   show('本地工作区',`<p>${campaigns.length-1} 个自建活动 · ${dirty?'有未保存的更改':'当前无未保存更改'}</p>`+
@@ -182,12 +221,12 @@ function password(op){
     if(save){
       if(!previous)valid(pass===fd.get('again'),'两次口令不一致')
       else {valid(previous===revision,'请先解锁最新存档');await vault.unlock(pass,previous)}
-      revision=await vault.save(pass,campaigns.slice(1),previous);dirty=false
+      revision=await vault.save(pass,campaigns.slice(1).filter(x=>!x.cloud),previous);dirty=false
       return '本机工作区已加密保存'
     }
     if(erase){await vault.erase(pass,previous);revision=null;dirty=campaigns.length>1;return '已删除本机存档'}
     const decoded=await vault.unlock(pass,previous)
-    valid(Array.isArray(decoded)&&decoded.length&&decoded.every(item=>!item.demo&&validate(item)),'存档无效')
+    valid(Array.isArray(decoded)&&decoded.length&&decoded.every(item=>!item.demo&&!item.cloud&&validate(item)),'存档无效')
     campaigns=[campaigns[0],...decoded];c=campaigns[1];revision=previous;dirty=false;resetView()
     return '已解锁本机工作区'
   })
@@ -216,6 +255,9 @@ function importData(){
 }
 function processAction(action){
   const [a,id]=action.split(':')
+  if(portal.action(a,id,c))return
+  if(hosted&&['seal','unlock','erase','lock'].includes(a))return
+  if(hosted&&c.source==='api'&&['plan','import'].includes(a))return
   const post=c.posts.find(p=>p.id===id),note=c.posts.flatMap(p=>p.feedback).find(f=>f.id===id)
   const filename=c.source==='mock'?'demo-':'campaign-'
   switch(a){
@@ -235,12 +277,18 @@ function processAction(action){
     case 'list':return list()
     case 'open':return switchTo(campaigns.find(item=>item.id===id))
     case 'create':return edit(true,id)
-    case 'aihelp':return show('怎样让 AI 整理留言？',aiHelp())
-    case 'walk':dismiss();c=campaigns[0];resetView();s.platform='公众号';s.all=false;redraw();window.scrollTo(0,0);return
+    case 'aihelp':return show('用 AI 整理评论',aiHelp())
+    case 'walk':{
+      // The guide's sample post, the only demo post with an ad-spend period on its chart.
+      dismiss();c=campaigns[0];resetView();s.platform='小红书';s.all=false
+      const sample=c.posts.find(p=>p.url==='https://post.example/note/3')
+      if(sample){s.page='detail';s.post=sample.id}
+      redraw();window.scrollTo(0,0);return
+    }
     case 'sheet':return download('投放记录模板.csv','﻿'+sheet)
     case 'config':return edit(false)
-    case 'help':return show('第一次用，先看哪儿？',help())
-    case 'sources':return show('我需要准备什么？',adapters())
+    case 'help':return show('新手指南',help())
+    case 'sources':return show('数据接入',adapters())
     case 'save':return workspace()
     case 'seal':case 'unlock':case 'erase':return password(a)
     case 'lock':return show('锁定工作区',hint('未保存的修改将丢失，本机加密存档保留。'),'锁定并清空会话',()=>{
@@ -266,20 +314,22 @@ function processAction(action){
     case 'rules':return show('调整评分规则',ruleFields(c),'应用规则',fd=>{
       const weights=Object.fromEntries(Object.keys(c.weights).map(k=>[k,Number(fd.get(k))]))
       valid(Object.values(weights).some(v=>v>0),'请启用至少一项指标')
+      if(c.cloud)return portal.review(c,{field:'weights',weights,target:Number(fd.get('target'))}).then(()=> '评分已更新')
       c.weights=weights;c.target=Number(fd.get('target'));event(c,'调整评分');mark()
     })
     case 'postcomments':dismiss();s.platform=post.platform;s.page='recap';s.interest='';s.tab=2;s.focus=id;s.tone='全部';s.topic='全部';break
     case 'unfocus':s.focus=null;break
     case 'topic':s.interest='';s.topic=id;break
     case 'tone':s.interest='';s.tone=id;break
-    case 'done':note.done=!note.done;mark();break
+    case 'done':if(c.cloud)return portal.review(c,{field:'done',id:note.id,done:!note.done}).catch(showError);note.done=!note.done;mark();break
     case 'review':return show('复核评论',`<p>${h(note.text)}</p>${pick('态度','tone',{'正向':'正向','中性':'中性','负向':'负向'},note.tone)}${field('主题（以逗号分隔）','topics',note.topics.join('，'))}<label class="check"><input type="checkbox" name="flag" ${note.flag?'checked':''}>需要回应</label>`,'保存复核',fd=>{
       const topics=[...new Set(fd.get('topics').split(/[,，]/).map(t=>t.trim()).filter(Boolean))]
       valid(topics.length&&topics.every(t=>!t.includes(':')),'请填写主题且不使用英文冒号')
+      if(c.cloud)return portal.review(c,{field:'labels',id:note.id,tone:fd.get('tone'),topics,flag:fd.has('flag'),done:note.done}).then(()=> '已保存复核')
       Object.assign(note,{topics,tone:fd.get('tone'),flag:fd.has('flag'),reviewed:true});mark();s.topic='全部'
     })
     case 'preview':return show('复盘报告 · Markdown',`<pre>${h(report(c))}</pre>`,null,null,true)
-    case 'note':return show('团队复盘',area('观察、结论与下次行动','note',c.note),'保存结论',fd=>{c.note=fd.get('note');mark()})
+    case 'note':return show('团队复盘',area('观察、结论与下次行动','note',c.note),'保存结论',fd=>{if(c.cloud)return portal.review(c,{field:'note',note:fd.get('note')}).then(()=> '已保存结论');c.note=fd.get('note');mark()})
     case 'report':return download(filename+'review.md',report(c),'text/markdown')
     case 'csv':return download(filename+'snapshots.csv',csvExport(c))
     case 'comments':return download(filename+'feedback.csv',commentCSV(c))
@@ -317,6 +367,15 @@ document.addEventListener('change',e=>{
 })
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=true}})
 redraw()
+if(hosted){
+  const exits=typeof BroadcastChannel==='function'?new BroadcastChannel('st-members'):null
+  if(exits)exits.onmessage=()=>portal.invalidate()
+  window.addEventListener('st-auth',()=>exits?.postMessage('changed'))
+  portal.poll(true)
+  setInterval(()=>portal.poll(),20000)
+  window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)portal.poll()})
+}
 
 function detect(link){
   try{
