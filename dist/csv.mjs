@@ -1,0 +1,213 @@
+// Wire format shared by the file importer, template and offline exports.
+const fields = [
+  'platform', 'url', 'account', 'title', 'publishedAt', 'collectedAt', 'kind', 'cost',
+  'views', 'reads', 'impressions', 'likes', 'comments', 'saves', 'shares', 'reposts',
+  'followers', 'comment', 'commentId', 'provider'
+]
+export const template = fields.join(',')
+const numbers = fields.slice(fields.indexOf('cost'), fields.indexOf('followers') + 1)
+const required = ['platform', 'url', 'collectedAt']
+const kindValues = ['paid', 'partner', 'organic', 'official', 'unknown']
+const aliases = new Map([
+  ['youtube', 'YouTube'], ['x', 'X'], ['twitter', 'X'], ['xhs', '小红书'],
+  ['weibo', '微博'], ['bilibili', 'B站'], ['b站', 'B站'], ['wechat', '公众号'],
+  ['mastodon', 'Mastodon']
+])
+const normalizePlatform = value => aliases.get(value.toLowerCase()) || value
+const maxBytes = 2 * 1024 * 1024
+const maxRows = 5000
+const maxField = 4096
+const limits = { platform: 40, url: 2048, account: 160, title: 512, commentId: 256 }
+
+// No request is sent. Host checks improve input quality, not authorization for server fetches.
+const youtube = /^(?:(?:www|m|music)\.)?youtube\.com$/
+const twitter = /^(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com$/
+const tracking = /^(?:utm_.+|fbclid|gclid|si|igsh|igshid|spm|spm_id_from|share_.+|ref|ref_src|from|source|feature|t|s|timestamp|scene|subscene|clicktime|enterid|app_platform|app_version|vd_source|isappinstalled)$/i
+const identifiers = /^(?:id|__biz|mid|idx|sn|v|p|pid|cid|vid|aid|bid|post|article|item|note|video|status|page|thread|message|content|story_fbid|(?:post|article|item|note|video|status|thread|message|content)_?id)$/i
+const secretName = /(?:key|password|passwd|secret|credential|token|signature|session|authorization|bearer|cookie|ticket|authcode|^auth$|^sig$|^code$|^access$|^jwt$|^pwd$)/i
+function check(condition, reason) {
+  if (!condition) throw new Error(reason)
+}
+
+export function canonical(url, platform) {
+  const invalid = '请使用不带登录信息的 HTTPS 公开帖子链接'
+  check(typeof url === 'string' && url.length <= limits.url, invalid)
+  const value = url.trim()
+  check(/^https:\/\/[^/]/i.test(value) && !/[\s\\\u0000-\u001f\u007f]/u.test(value), invalid)
+  let parsed, path, hash
+  try {
+    parsed = new URL(value)
+    path = decodeURIComponent(parsed.pathname)
+    hash = decodeURIComponent(parsed.hash)
+  } catch { throw new Error(invalid) }
+  const { searchParams, hostname } = parsed
+  check(!parsed.username && !parsed.password && !parsed.port && !value.split('/')[2].includes('@'), invalid)
+  check(hostname.includes('.') && hostname.length <= 253 &&
+    hostname.split('.').every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(part)) &&
+    !/\.(?:\d+|local|localhost|lan|internal|localdomain|home|corp|onion)$/i.test(hostname), invalid)
+  check(!/[\u0000-\u001f\u007f\\]/.test(path) && !/[?#]/.test(path), invalid)
+  check(!hash || !/[=?/&]/.test(hash), '请移除链接中的片段参数')
+  const unsafe = '链接含凭据或私有参数，请使用公开的永久链接'
+  check(!/(?:^|[;/])(?:token|key|secret|auth|session|password|signature)[=:]/i.test(path), unsafe)
+  for (const [key, text] of searchParams) {
+    check(!secretName.test(key) && !/[\u0000-\u001f\u007f]/.test(text), unsafe)
+  }
+
+  const channel = platform && normalizePlatform(platform)
+  function verify(expected) {
+    check(!channel || channel === expected, '平台与帖子链接不一致')
+  }
+  const clean = parsed.pathname.replace(/\/+$/, '')
+  if (hostname === 'mastodon.social') {
+    verify('Mastodon')
+    const post = clean.match(/^\/@([A-Za-z0-9_]{1,64})\/([1-9]\d{0,19})$/)
+    check(post, '请提供含本地用户名和数字帖号的 Mastodon 原帖链接')
+    return 'https://mastodon.social/@' + post[1].toLowerCase() + '/' + post[2]
+  }
+  if (youtube.test(hostname) || hostname === 'youtu.be') {
+    verify('YouTube')
+    const video = hostname === 'youtu.be' ? clean.slice(1) :
+      clean === '/watch' && searchParams.getAll('v').length === 1 ? searchParams.get('v') :
+        clean.match(/^\/(?:shorts|embed|live)\/([^/]+)$/)?.[1]
+    check(video && /^[a-zA-Z0-9_-]{11}$/.test(video), '请提供含有效视频 ID 的 YouTube 链接')
+    return 'https://www.youtube.com/watch?v=' + video
+  }
+  if (twitter.test(hostname)) {
+    verify('X')
+    const id = clean.match(/^\/(?:[a-zA-Z0-9_]+|i\/web)\/status(?:es)?\/(\d+)(?:\/(?:photo|video)\/\d+)?$/)?.[1]
+    check(id, '请提供含 status 和数字编号的 X 帖子链接')
+    return 'https://x.com/i/status/' + id
+  }
+  if (/^(?:www\.)?xiaohongshu\.com$/.test(hostname)) {
+    verify('小红书')
+    const id = clean.match(/^\/(?:explore|discovery\/item|user\/profile\/[^/]+)\/([a-f0-9]{24})$/i)?.[1]
+    if (id) return 'https://www.xiaohongshu.com/explore/' + id.toLowerCase()
+  }
+  if (/^(?:www\.|m\.)?weibo\.(com|cn)$/.test(hostname)) verify('微博')
+  if (/^(?:(?:www|m)\.)?bilibili\.com$/.test(hostname)) verify('B站')
+  if (hostname === 'mp.weixin.qq.com') verify('公众号')
+  parsed.hash = ''
+  parsed.pathname = clean
+  for (const key of new Set(searchParams.keys())) {
+    if (tracking.test(key)) searchParams.delete(key)
+    else {
+      check(identifiers.test(key) && searchParams.getAll(key).length === 1 &&
+        /^[\p{L}\p{N}_+.=-]{1,256}$/u.test(searchParams.get(key)),
+      '链接含无法识别的参数，请使用帖子永久链接')
+    }
+  }
+  searchParams.sort()
+  check(clean || parsed.search, '请使用具体帖子的链接')
+  check(parsed.href.length <= limits.url, invalid)
+  return parsed.href
+}
+
+// Treat every cell as data. Quotes alone do not prevent spreadsheet formulas.
+const formula = /^(?:[\t\r\n]|[\s\p{Cf}]*[=+@\-＝＋＠－])/u
+export const looksSensitive = value=>/(?:\bbearer\s+\S{6,}|\b(?:api[_-]?key|client[_-]?secret|(?:access[_-]?|refresh[_-]?)?token|password|authorization)\s*[:=]\s*\S+|\b(?:ghp_|github_pat_|sk-)[a-zA-Z0-9_-]{16,})/i.test(value)
+function cell(value) {
+  let text = String(value ?? '')
+  if (typeof value === 'string' && formula.test(text)) text = "'" + text
+  return '"' + text.replaceAll('"', '""') + '"'
+}
+export function encode(rows) {
+  return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n'
+}
+
+// Single pass, bounded fields and rows. Blank physical lines outside quotes are skipped.
+function* records(text) {
+  let row = [], value = '', quoted = false, closed = false
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      check(c !== undefined, 'CSV 引号未闭合')
+      if (c !== '"') value += c
+      else if (text[i + 1] === '"') { value += '"'; i++ }
+      else { quoted = false; closed = true }
+    } else if (c === undefined || c === ',' || c === '\r' || c === '\n') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      if (row.length || value || closed || c === ',') {
+        row.push(value)
+        check(row.length <= fields.length, '列数超过模板范围，请检查分隔符或多余列')
+        if (c !== ',') { yield row; row = [] }
+      }
+      value = ''; closed = false
+    } else {
+      check(!closed, '引号结束后应紧接分隔符或换行')
+      if (c === '"') {
+        check(!value, '字段中的双引号需要转义')
+        quoted = true
+      } else value += c
+    }
+    check(value.length <= maxField, '单个字段超过 4096 字符')
+  }
+}
+
+function instant(value) {
+  const match = value.match(/^(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/)
+  const error = '时间应为有效的 ISO 日期时间，含 Z 或时区偏移'
+  check(match && +match[1] >= 1000 && +match[2] > 0 && +match[2] <= 12 && +match[3] > 0 &&
+    +match[3] <= new Date(Date.UTC(+match[1], +match[2], 0)).getUTCDate(), error)
+  const date = new Date(value)
+  check(Number.isFinite(+date) && date.getUTCFullYear() >= 1000 && date.getUTCFullYear() <= 9999, error)
+  return date.toISOString()
+}
+
+function validate(header, row) {
+  check(header.length === row.length, '列数与表头不一致')
+  const item = Object.fromEntries(fields.map(key => [key, null]))
+  header.forEach((key, index) => {
+    let value = row[index].trim()
+    if (value.startsWith("'") && formula.test(value.slice(1))) value = value.slice(1)
+    check(value.length <= (limits[key] ?? maxField), key + ' 字段过长')
+    check(!looksSensitive(value), '请移除凭据和授权信息')
+    if (value) item[key] = value
+  })
+  for (const key of required) check(item[key], '缺少必填项 ' + key)
+  item.platform = normalizePlatform(item.platform)
+  item.url = canonical(item.url, item.platform)
+  item.collectedAt = instant(item.collectedAt)
+  if (item.publishedAt) {
+    item.publishedAt = instant(item.publishedAt)
+    check(item.publishedAt <= item.collectedAt, '采集时间早于发布时间')
+  }
+  check(!item.kind || kindValues.includes(item.kind), '内容类型无效')
+  check(!item.provider || (item.provider === 'mastodon' && item.platform === 'Mastodon' &&
+    item.url.startsWith('https://mastodon.social/@')), '不支持该数据来源或平台不匹配')
+  for (const key of numbers) {
+    const value = item[key]
+    if (value === null) continue
+    const n = Number(value)
+    if (key === 'cost') {
+      check(/^\d+(?:\.\d+)?$/.test(value) && n <= Number.MAX_SAFE_INTEGER && (n > 0 || !/[1-9]/.test(value)), '费用应为非负数字')
+    } else check(/^\d+$/.test(value) && Number.isSafeInteger(n), key + ' 应为非负安全整数')
+    item[key] = n
+  }
+  check(!item.commentId || item.comment, '有评论编号时需填写评论正文')
+  return item
+}
+
+export function parse(text) {
+  check(typeof text === 'string' && text.length <= maxBytes && new TextEncoder().encode(text).length <= maxBytes,
+    'CSV 文件不能超过 2 MiB')
+  check(!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(text), '请使用 UTF-8 文本并移除控制字符')
+  let header
+  const rows = []
+  for (const row of records(text.replace(/^\uFEFF/, ''))) {
+    if (!header) {
+      header = row.map(key => key.trim())
+      check(header.every(key => fields.includes(key)) && new Set(header).size === header.length,
+        '含模板外或重复列，请移除敏感信息并按模板填写')
+      check(required.every(key => header.includes(key)), '表头须含 platform、url、collectedAt')
+      continue
+    }
+    check(rows.length < maxRows, '每次最多导入 5000 条数据')
+    try { rows.push(validate(header, row)) }
+    catch (error) {
+      const detail = error.constructor === Error ? error.message : '记录格式无效'
+      throw new Error('第 ' + (rows.length + 1) + ' 条数据：' + detail)
+    }
+  }
+  check(rows.length, 'CSV 至少需要一条数据')
+  return rows
+}
