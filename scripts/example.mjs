@@ -31,7 +31,7 @@ const panel=(x,platform,post)=>{
     <text x="24" y="63" font-size="16">${post.title}</text>
     <path d="M24 125h410M24 165h410M24 205h410M24 245h410" stroke="#e2e9f2" fill="none"/>
     ${traces}
-    <text x="24" y="269" fill="#586985" font-size="13">累计 · log(1+n) · 每 ${c.intervalMinutes} 分钟采样</text>
+    <text x="24" y="269" fill="#586985" font-size="13">累计值 · 每 ${c.intervalMinutes} 分钟记录一次 · 纵轴越往上，每格数量越多</text>
   </g>`
 }
 const graphic=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 990 580" fill="#16233b" font-size="15" font-family="Arial, PingFang SC, sans-serif">
