@@ -18,7 +18,7 @@ const count = (s,k) => k === 'combined'
   : value(s?.[k])
 
 function fields(platform, rows) {
-  if (platform === 'X') return ['impressions','combined','bookmarks']
+  if (platform === 'X') return [!present(rows,'impressions')&&present(rows,'views')?'views':'impressions','combined','bookmarks']
   if (platform === '小红书') {
     // A file with only view counts can be charted as views, never as reads.
     const onlyViews = !present(rows,'reads') && present(rows,'views')
