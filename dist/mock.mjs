@@ -1,4 +1,4 @@
-import {profiles,register,event,valid,latest,last,windowStart,campaign,feedback,status} from './core.mjs'
+import {profiles,register,event,valid,latest,last,windowStart,windowEnd,campaign,feedback,status} from './core.mjs'
 
 const hour=3600000
 const demoPosts=[
@@ -28,10 +28,21 @@ const feed=(p,index,step,t)=>{
   const before=latest(p),v=waves[step%waves.length],factor=[17,36,12,27,19,7,14,6,15,9,13,8][index%12]
   const growth=Math.round((v+1)*(factor+1)*(1.5+Math.sin(step*0.71+index*3)*0.76))
   const newValues={views:growth*3,reads:growth*2,impressions:growth*5,likes:Math.round(growth*(.128+.044*Math.cos(step+index/3))),
-    comments:Math.round(growth*(.014+.011*Math.sin(step*1.3)+.005*(index%3))),saves:Math.round(growth*(.08+.048*Math.sin(step*.67))),shares:Math.round(growth*.012),reposts:Math.round(growth*.041)}
+    comments:Math.round(growth*(.014+.011*Math.sin(step*1.3)+.005*(index%3))),saves:Math.round(growth*(.08+.048*Math.sin(step*.67))),shares:Math.round(growth*.012),reposts:Math.round(growth*.041),quotes:Math.round(growth*.009),bookmarks:Math.round(growth*.037),wow:Math.round(growth*.013)}
   const s={t,source:'mock'}
   for(const k of profiles[p.platform]||['likes','comments'])s[k]=(before?.[k]??0)+newValues[k]
-  if(p.kind==='official')s.followers=2300+step*13+Math.floor(step**1.5)
+  if(p.platform==='小红书'){
+    // Simulated reading service returns on its own clock, independently of interactions.
+    if(step%13===2&&before)delete s.reads
+    else {
+      s.reads=(p.samples.findLast(v=>v.reads!=null)?.reads??0)+newValues.reads
+      s.readAt=Math.max(p.published??p.registered,t-(index%4===0?120000:0))
+    }
+  }
+  if(p.kind==='official'&&['X','小红书'].includes(p.platform)){
+    const onX=p.platform==='X'
+    s.followers=(onX?4120:2360)+Math.floor(step*(onX?2:3)+10*Math.sin(step*.4))
+  }
   return s
 }
 export function tick(c,mode='normal'){
@@ -45,6 +56,7 @@ export function tick(c,mode='normal'){
   let ok=0,failed=0
   for(const [i,p] of c.posts.entries()){
     if(c.calls>=c.maxCalls)break
+    if(t>windowEnd(c,p))continue
     if(retry&&!p.error||t<windowStart(c,p)||t<=(latest(p)?.t??-1)||(!retry&&p.retryAt>t))continue
     c.calls++
     if(mode==='fail'&&!failed){
@@ -54,7 +66,7 @@ export function tick(c,mode='normal'){
     }
     const n=Math.floor((t-c.start)/step)
     p.samples.push(feed(p,i,n,t))
-    if((i+n)%7===0)feedback(p,messages[(n+i*3)%messages.length],t,'m-'+n)
+    if((i+n)%13===0)feedback(p,messages[(n+i*3)%messages.length],t,'m-'+n)
     p.error='';p.retryAt=null;p.failures=0;ok++
   }
   c.now=t
@@ -68,24 +80,32 @@ export function makeDemo(){
   const start=Date.UTC(2026,8,16,0)
   const c=campaign({demo:true,source:'mock',name:'Lumen Notes 新品发布',brand:'纸灯工作室',product:'Lumen Notes',
     topic:'让会议结束在散会那一刻',brief:'发布一款虚构的 AI 会议笔记工具，观察访谈转写、会议总结与本地隐私功能引起的讨论，筛选值得二次合作的创作者。',
-    keywords:'Lumen Notes，会议笔记，智能转写',official:'纸灯工作室',platforms:['小红书','X','B站','公众号'],
-    launch:start,finish:start+120*hour,start,end:start+168*hour,now:start-hour,intervalMinutes:60,budget:18000,extra:900,maxCalls:6000,target:3600})
+    keywords:'Lumen Notes，会议笔记，智能转写',official:'纸灯工作室',platforms:['小红书','X','公众号'],
+    launch:start,finish:start+120*hour,start,end:start+168*hour,now:start-hour/3,intervalMinutes:20,windowHours:48,budget:18000,extra:900,maxCalls:6000,target:3600})
   for(const [i,[account,title,kind,cost]] of demoPosts.entries()){
     const platform=c.platforms[0],published=start+Math.floor(i*1.35)*hour
     register(c,{platform,url:'https://post.example/note/'+(i+1),account,title,kind,cost,published,
-      deal:kind==='paid'?'图文测评':kind==='partner'?'产品试用':'',...i===2?{boostFrom:start+10*hour,boostTo:start+15*hour}:{}},published)
+      deal:kind==='paid'?'图文测评':kind==='partner'?'产品试用':'',...i===2?{boost:650,boostFrom:start+10*hour,boostTo:start+15*hour}:{}},published)
   }
-  for(const [j,platform] of c.platforms.slice(1).entries()){
-    for(const i of [0,2,3,4,7,9].slice(0,6-j)){
-      const [account,title,kind,cost]=demoPosts[i],published=start+(i+j)*hour
-      register(c,{platform,url:`https://post.example/stream-${j}/${i}`,account,title,kind,cost:cost?cost-200*j:null,deal:cost?'联合首测':'',published},published)
+  const angle={
+    X:['Meet Lumen Notes. A meeting ends when the call ends.','I tested speaker labels on a three-person interview','Turning a voice memo into a shared checklist','My first bilingual meeting with Lumen Notes','Can a notebook remember the decisions, not just the words?','Where should an AI notebook keep the audio?'],
+    公众号:['把每一场讨论还给参与者，Lumen Notes 正式上线','同一段录音，三份会议纪要有什么不同？','远程团队的会议记录，最容易漏掉哪一步','一个编辑部的录音整理实验','从访谈到原稿，哪些步骤还需要人工确认','一份会议模板，如何改变周会后的协作','团队选购工具前，先问这几个隐私问题','复盘一次 45 分钟的产品访谈','我们把整理好的笔记分享给了同事']
+  }
+  for(const [j,platform] of ['X','公众号'].entries()){
+    for(const [i,title] of angle[platform].entries()){
+      const [account,,kind,cost]=demoPosts[i],published=start+(i*2+j)*hour+(i===5?-9:1)*60000
+      register(c,{platform,url:`https://post.example/stream-${j}/${i}`,account,title,kind,cost:cost?cost-200*j:null,deal:cost?'联合首测':'',published,boost:!j&&i===0?750:null},published)
     }
   }
   event(c,'创建示例','Demo Data · 合成活动',start)
-  for(let i=0;i<29;i++){
+  for(let i=0;i<79;i++){
     tick(c,i===9||i===21?'fail':'normal')
     if(i===9)tick(c,'retry')
   }
   c.posts.forEach((p,i)=>feedback(p,messages[(2*i+1)%messages.length],p.published+hour,'intro'))
+  c.posts[1].feedback[0].irony=true
+  for(const [i,p] of c.posts.entries()){
+    p.feedback.forEach((f,j)=>{f.likes=(i*5+j*3)%37})
+  }
   return c
 }
