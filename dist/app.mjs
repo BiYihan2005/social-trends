@@ -1,10 +1,11 @@
+import {aiHelp} from './guide.mjs'
 import {renderMonitor,bindPlots,bj} from './monitor.mjs'
 import {facts} from './channels.mjs'
 import {money,windowEnd} from './core.mjs'
 import {campaign,change,validate,importRows,plan,event,status,label,valid,csvExport} from './core.mjs'
 import {makeDemo,tick} from './mock.mjs'
 import {report,commentCSV} from './report.mjs'
-import {template,parse,looksSensitive} from './csv.mjs'
+import {template,parse,looksSensitive,sheet} from './csv.mjs'
 import {btn,small,actionIcon,esc as h,hint,field,pick,area,bindCharts} from './ui.mjs'
 import {postDetails,flags,stateBadge,available} from './views.mjs'
 import {configFields,readCampaign,fieldsPost,readPost,ruleFields,adapters,help} from './forms.mjs'
@@ -102,8 +103,8 @@ function mark(){if(!c.demo)dirty=true}
 function switchTo(next,home=false){
   dismiss();c=next;resetView(home);redraw();window.scrollTo(0,0)
 }
-function edit(create){
-  const model=create?campaign({platforms:['X','公众号','小红书']}):structuredClone(c)
+function edit(create,initial){
+  const model=create?campaign({platforms:['X','公众号','小红书'],source:initial||'csv',maxCalls:initial==='api'?20:1000}):structuredClone(c)
   show(create?'创建我的 Campaign':'活动设置',configFields(model,create),create?'创建活动':'保存设置',fd=>{
     const next=readCampaign(structuredClone(model),fd,create)
     valid(!campaigns.some(item=>item.id!==next.id&&item.name.toLowerCase()===next.name.toLowerCase()),'宣发主题已存在，请换一个名称')
@@ -114,20 +115,30 @@ function edit(create){
   const select=dialog.querySelector('[name=source]')
   function changeSource(){
     const source=select?.value||model.source
+    const legacy=!create&&model.platforms[0]==='Mastodon'
+    const api=source==='api'&&!legacy
     dialog.querySelector('#sourcehint').textContent={
-      api:'仅提供 Mastodon 自托管采集。网页不接收令牌，创建后请前往采集任务下载计划。',
-      mock:'全部标记为 Demo Data，按监测起点启动模拟时钟，不接收实测数据。',
-      csv:'默认启用 X、公众号和小红书。导入历史数据时，请展开设置调整监测起止时间。'
+      api:'网页只做计划。密钥稍后在你电脑上的助手里填写，点确认前不会产生费用。',
+      mock:'只用虚构数据练习。每点一次模拟刷新，时间就往前走一轮。',
+      csv:'建好后再选文件。不用开通服务，首次导入时可按表格日期调整监测时间。'
     }[source]
-    dialog.querySelectorAll('[name=platforms],[name=custom]').forEach(el=>{
-      if(source==='api'&&el.type==='checkbox')el.checked=el.value==='Mastodon'
-      el.disabled=source==='api'
+    const apiFields=dialog.querySelector('#apiFields')
+    apiFields.hidden=!api
+    const platforms=[...dialog.querySelectorAll('[name=apiPlatform]:checked')].map(x=>x.value)
+    const red=platforms.includes('小红书'),x=platforms.includes('X')
+    dialog.querySelector('#xPick').hidden=!x
+    dialog.querySelector('#cnPick').hidden=!(red||platforms.includes('公众号'))
+    apiFields.querySelectorAll('input,select').forEach(el=>{
+      const available=el.value==='readings'?red:el.value==='followers'?x||red:true
+      if(el.name==='features')el.parentElement.hidden=!available
+      el.disabled=!api||!available
     })
+    dialog.querySelector('#commonPlatforms').hidden=api||legacy
+    const cap=dialog.querySelector('[name=maxCalls]')
+    cap.disabled=api;cap.parentElement.hidden=api
   }
-  if(select)select.onchange=()=>{
-    if(select.value!=='api'&&dialog.querySelector('[name=platforms]').disabled)dialog.querySelectorAll('[name=platforms]').forEach(el=>el.checked=model.platforms.includes(el.value))
-    changeSource()
-  }
+  if(select)select.onchange=changeSource
+  dialog.querySelectorAll('[name=apiPlatform]').forEach(el=>el.onchange=changeSource)
   changeSource()
 }
 function editPost(id,quick){
@@ -182,14 +193,23 @@ function password(op){
   })
 }
 function importData(){
-  show('导入快照与评论',hint('仅导入获得授权的 UTF-8 CSV。必填 platform、url、collectedAt，采集时间须带时区并处于当前监测窗口。')+
-    `<label class="field">选择 CSV 文件<input type="file" accept=".csv,text/csv" name="file" required></label>${small('template','下载 CSV 模板','download')}`+
+  show('导入表格',hint(c.source==='api'?'选择电脑助手生成的结果表。请回到下载计划时使用的同一个活动。':'每行填平台、帖子链接、记录时间和至少一项数据。时间按北京时间填写，例如 2026-09-17 10:20。请用 Excel 另存为 CSV UTF-8。')+
+    (c.source==='csv'?small('sheet','下载中文模板','download')+(c.posts.length?'':'<label class="check"><input type="checkbox" checked name="dates">按表格时间自动扩展监测日期</label>'):'')+
+    `<label class="field">选择 CSV 文件<input type="file" accept=".csv,text/csv" name="file" required></label>${c.source==='csv'?small('template','下载完整英文模板','download'):''}`+
     hint('同一帖子同一时刻只记一次，互补字段合并，冲突则整批取消。每次最多 5,000 行、2 MiB。'), '校验并导入',async fd=>{
       const f=fd.get('file')
       valid(f.size<=2097152,'文件超过 2 MiB')
       const target=c,content=await f.text()
       valid(c===target,'活动已切换，请重新导入')
-      const result=importRows(target,parse(content))
+      const rows=parse(content)
+      const working=structuredClone(target)
+      if(target.source==='csv'&&!target.posts.length&&fd.has('dates')){
+        const times=rows.flatMap(r=>[Date.parse(r.collectedAt),Date.parse(r.readAt||r.collectedAt)])
+        working.start=Math.min(working.start,...times)
+        working.end=Math.max(working.end,...times)
+      }
+      const result=importRows(working,rows)
+      if(!target.posts.length&&rows.length){s.platform=rows[0].platform;s.all=true}
       update(result.c)
       return result.msg
     })
@@ -214,10 +234,13 @@ function processAction(action){
       s.page='recap';s.tab=2;s.focus=null;s.tone=a==='pending'?'待回应':'全部';s.topic='全部';s.interest=id||'';break
     case 'list':return list()
     case 'open':return switchTo(campaigns.find(item=>item.id===id))
-    case 'create':return edit(true)
+    case 'create':return edit(true,id)
+    case 'aihelp':return show('怎样让 AI 整理留言？',aiHelp())
+    case 'walk':dismiss();c=campaigns[0];resetView();s.platform='公众号';s.all=false;redraw();window.scrollTo(0,0);return
+    case 'sheet':return download('投放记录模板.csv','﻿'+sheet)
     case 'config':return edit(false)
-    case 'help':return show('使用指南',help())
-    case 'sources':return show('数据接入',adapters())
+    case 'help':return show('第一次用，先看哪儿？',help())
+    case 'sources':return show('我需要准备什么？',adapters())
     case 'save':return workspace()
     case 'seal':case 'unlock':case 'erase':return password(a)
     case 'lock':return show('锁定工作区',hint('未保存的修改将丢失，本机加密存档保留。'),'锁定并清空会话',()=>{
@@ -317,6 +340,10 @@ function setupFees(form,p,quick){
   function calculate(){
     const platform=detect(fields.url.value)
     if(!p&&c.platforms.includes(platform))fields.platform.value=platform
+    if(fields.userId){
+      fields.userId.parentElement.hidden=fields.kind.value!=='official'||fields.platform.value!=='小红书'
+      fields.userId.disabled=fields.userId.parentElement.hidden
+    }
     const wx=fields.platform.value==='公众号'
     fields.boost.disabled=wx
     fields.boost.parentElement.hidden=wx
