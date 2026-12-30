@@ -2,7 +2,7 @@
 const fields = [
   'platform', 'url', 'account', 'title', 'publishedAt', 'collectedAt', 'kind', 'cost',
   'views', 'reads', 'impressions', 'likes', 'comments', 'saves', 'shares', 'reposts',
-  'followers', 'comment', 'commentId', 'provider'
+  'quotes', 'bookmarks', 'wow', 'boost', 'followers', 'readAt', 'comment', 'commentId', 'provider'
 ]
 export const template = fields.join(',')
 const numbers = fields.slice(fields.indexOf('cost'), fields.indexOf('followers') + 1)
@@ -167,6 +167,7 @@ function validate(header, row) {
   item.platform = normalizePlatform(item.platform)
   item.url = canonical(item.url, item.platform)
   item.collectedAt = instant(item.collectedAt)
+  if (item.readAt) item.readAt = instant(item.readAt)
   if (item.publishedAt) {
     item.publishedAt = instant(item.publishedAt)
     check(item.publishedAt <= item.collectedAt, '采集时间早于发布时间')
@@ -178,7 +179,7 @@ function validate(header, row) {
     const value = item[key]
     if (value === null) continue
     const n = Number(value)
-    if (key === 'cost') {
+    if (key === 'cost'||key === 'boost') {
       check(/^\d+(?:\.\d+)?$/.test(value) && n <= Number.MAX_SAFE_INTEGER && (n > 0 || !/[1-9]/.test(value)), '费用应为非负数字')
     } else check(/^\d+$/.test(value) && Number.isSafeInteger(n), key + ' 应为非负安全整数')
     item[key] = n
