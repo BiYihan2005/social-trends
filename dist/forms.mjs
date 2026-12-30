@@ -59,11 +59,11 @@ export function fieldsPost(c,pl,p={}){
   return group('原帖信息',pick('平台','platform',Object.fromEntries(c.platforms.map(k=>[k,k])),p.platform||pl,p.id?'disabled':'')+
     pick('内容类型','kind',kinds,p.kind||'unknown')+
     field('帖子链接 *','url',p.url,'url',`${p.id?'disabled':'required'} maxlength="2048" placeholder="https://…"`,true)+
-    field('发布账号 / 合作博主','account',p.account)+field('帖子标题','title',p.title)+(c.source==='api'&&c.features?.includes('followers')?field('小红书官号主页 ID（主页网址最后的 24 位）','userId',p.userId,'text','',true):'')+dt('发布时间（未知可空）','published',p.published)+
+    field('发布账号 / 合作博主','account',p.account)+field('帖子标题','title',p.title)+(c.source==='api'&&c.platforms.includes('小红书')?field('小红书官号主页 ID（选填，查涨粉时需末尾 24 位）','userId',p.userId,'text','',true):'')+dt('发布时间（未知可空）','published',p.published)+
     field('合作方式','deal',p.deal)+number('博主合作费（元）','cost',p.cost)+number('投流费（元）','boost',p.boost)+'<output id="feeSum" class="wide"></output>'+
     `<div class="wide">${hint('投流时段与付费合作分开记录，未确认的流量保留为待确认。')}</div>`+
     dt('额外投流开始','boostFrom',p.boostFrom)+dt('额外投流结束','boostTo',p.boostTo))+
-    hint(c.source==='api'?'请用原帖完整链接。小红书需浏览器地址中的 /explore/笔记编号，去掉问号后的分享参数。填发布时间更能控制采集截止，公众号请手动补时间。':c.source==='mock'?'只输入虚构案例，使用 https://post.example/your-id 即可。不会访问任何网页。':'请使用可公开分享的永久链接，移除链接中的授权信息。')
+    hint(c.source==='api'?'请用原帖完整链接。小红书需浏览器地址中的 /explore/笔记编号，去掉问号后的分享参数。填发布时间更能控制采集截止，公众号请手动补时间。':c.source==='mock'?'只输入 demo 示例，使用 https://post.example/your-id 即可。不会访问任何网页。':'请使用可公开分享的永久链接，移除链接中的授权信息。')
 }
 export function readPost(c,p,fd){
   const patch=Object.fromEntries(['kind','account','title','deal'].map(k=>[k,fd.get(k).trim()]))
