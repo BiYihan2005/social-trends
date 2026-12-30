@@ -140,7 +140,7 @@ test('官号时间窗取本平台首末帖范围与活动窗口交集，同账�
   assert.equal(range[0].end, at(170))
   assert.deepEqual(range[0].data.map(d => d.n), [120, 118, 116, 115])
   assert.equal(range[0].change, -5)
-  assert.match(render(c, 'fans', { fan: 'X' }), /实测净增<\/small><strong>-5/)
+  assert.match(render(c, 'fans', { fan: 'X' }), /粉丝净增<\/small><strong>-5/)
 })
 
 test('缺少发帖时间不推算涨粉，首末观测冲突也不给净增', () => {
@@ -162,15 +162,29 @@ test('分时图只统计可比增量，保留真实零，回落、断采和换�
     sample(80, { likes: 10 }), sample(100, { likes: 12, source: 'other' })
   ]
   const delta = plot(c, p, 'delta')
-  assert.match(delta, /1 点/)
-  assert.match(delta, /浅黄为投流/)
+  assert.match(delta, /已记录 1 次/)
+  assert.match(delta, /浅黄色是投流/)
   const total = plot(c, p, 'total')
-  assert.match(total, /5 点/)
+  assert.match(total, /已记录 5 次/)
   assert.match(total, /stroke-dasharray/)
-  assert.match(total, /UTC\+8/)
+  assert.match(total, /北京时间/)
   assert.match(total, /前一段/)
   assert.match(total, /后一段/)
   assert.equal(bj(start), '03/01 00:00')
+})
+
+test('图例按指标说明已记录次数，保留零、排除缺失，兼顾小卡片和粉丝图', () => {
+  const c = setup({end:at(600),windowHours:12}), p = post(c, '公众号')
+  p.samples = Array.from({length:28}, (_,i)=>sample(i*20,{reads:i,shares:i===0?null:i,likes:0}))
+  for (const mini of [false,true]) {
+    const html=plot(c,p,'total',mini)
+    assert.match(html,/阅读 <small[^>]*>已记录 28 次<\/small>/)
+    assert.match(html,/分享 <small[^>]*>已记录 27 次<\/small>/)
+    assert.match(html,/赞 <small[^>]*>已记录 28 次<\/small>/)
+    assert.doesNotMatch(html,/\d+ 点<|log\(1\+n\)/)
+    assert.match(fanPlot([{t:start,n:0},{t:at(20),n:5}],mini),/已记录 2 次/)
+    assert.match(plot(c,p,'delta',mini),/阅读 <small[^>]*>已记录 27 次/)
+  }
 })
 
 test('投流区间按真实时刻和可见范围裁切，未知终点与仅有费用不绘制推测时段', () => {
@@ -179,8 +193,8 @@ test('投流区间按真实时刻和可见范围裁切，未知终点与仅有�
   for (const mode of ['total', 'delta']) {
     const html = plot(c, p, mode)
     assert.match(html, /投流 2024-03-01 00:10:00 至 2024-03-01 00:30:00/)
-    assert.match(html, /无法据此判断增量来源/)
-    assert.match(html, /浅黄为投流时段/)
+    assert.match(html, /投流期间的增长不一定都来自广告/)
+    assert.match(html, /浅黄色是投流时段/)
     // The line spans 40 min. Three 20-minute bar groups span 60 min.
     const [, x, width] = html.match(/<rect x="([\d.]+)" width="([\d.]+)" height="100"/)
     const axisWidth = Number(html.match(/viewBox="0 0 (\d+) 100"/)[1])
@@ -194,7 +208,7 @@ test('投流区间按真实时刻和可见范围裁切，未知终点与仅有�
   const pending = plot(c, p, 'total')
   assert.match(pending, /投流开始 2024-03-01 00:10:00 · 结束待确认/)
   assert.match(pending, /sp-start/)
-  assert.doesNotMatch(pending, /浅黄为投流|<rect/)
+  assert.doesNotMatch(pending, /浅黄色是投流|<rect/)
   p.boostFrom = null
   assert.match(plot(c, p, 'total'), /投流时段待确认/)
   assert.doesNotMatch(plot(c, p, 'total'), /sp-start|<rect/)
@@ -222,7 +236,7 @@ test('单帖有切换入口与原始采样，区分模拟链接、已标记的�
   const c = makeDemo(), p = c.posts.find(p => p.feedback.some(f => f.flag && !f.done))
   const active = () => render(c, 'detail', { post: p.id })
   const html = active()
-  for (const label of ['上一帖', '下一帖', '原始采样', '原帖 · 模拟', '需要人工回复', 'Demo Data']) {
+  for (const label of ['上一帖', '下一帖', '查看每次记录', '原帖 · 模拟', '需要人工回复', 'Demo Data']) {
     assert.ok(html.includes(label))
   }
   assert.doesNotMatch(html, /<a href="https:/)
