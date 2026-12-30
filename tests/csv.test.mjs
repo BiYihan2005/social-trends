@@ -127,7 +127,7 @@ test('X 作者改名、YouTube 分享链接变体均按帖子 ID 归一', () => 
   assert.throws(() => canonical(https('youtu.be', '/short')))
 })
 
-test('本地采集 CSV 的来源仅限适配器约定的 Mastodon 原帖', () => {
+test('旧版 mastodon 标识只能用于对应原帖', () => {
   const data = encode([
     ['platform','url','account','title','publishedAt','collectedAt','reposts','likes','comments','provider'],
     ['Mastodon', mastodon, 'demo_example', null, null, sampled, '0', '5', null, 'mastodon']
