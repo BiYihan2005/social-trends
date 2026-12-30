@@ -1,6 +1,7 @@
+import {apiSteps} from './guide.mjs'
 import {spend,metrics,profiles,kinds,states,status,clock,fmt,money,label,score,costs,efficiency,series,summary,ranking,cohort,delta,latest,last,fans,windowEnd,windowStart,observations,iso} from './core.mjs'
 import {esc as h,icon,btn,small,actionIcon,empty,table,box,select,field,area,pick,palette,badge,hint,line,panel,date,human,flower,dot,spark,chart} from './ui.mjs'
-export const sources={mock:'Mock · 模拟数据',csv:'CSV · 本地导入',api:'API · 本地自托管'}
+export const sources={csv:'我有 Excel 表格（导入 CSV）',api:'让电脑定时采集（用自己的 API）',mock:'先用虚构数据试一试'}
 export const flags=c=>c.source==='mock'?badge('Demo Data','demo'):badge(c.source==='api'?'自托管 API':'CSV 导入')
 export const stateBadge=c=>badge((c.source==='api'?'计划 · ':c.source==='csv'?'登记 · ':'')+states[status(c)],status(c)==='active'?'good':'')
 const postLink=p=>btn('post:'+p.id,label(p),'','link postlink')
@@ -102,7 +103,7 @@ export function discussion(c,s){
   }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('关键词初筛，可多标签。反讽、否定需复核，仅代表导入样本。'),small('topic:全部','清除筛选'))}</div>`+
     box('用户反馈 · '+(s.interest||'')+' '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
     (content.map(f=>`<article class="feedback"><div><div class="meta">${badge(f.tone,f.tone==='负向'?'warm':f.tone==='正向'?'good':'')} ${h(f.topics.join(' · '))} · ${human(f.t)} · ${f.reviewed?'已复核':'规则初筛'}</div>
-      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。评论数量和可读样本分开统计。')),small('comments','导出全部评论','download'))
+      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。评论数量和可读样本分开统计。')),small('aihelp','用 AI 整理留言')+small('comments','导出全部评论','download'))
 }
 export function effects(c,s){
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform),current=cohort(c,ps)
@@ -127,7 +128,7 @@ export function tasks(c,s={}){
   const disabled=ended||paused?'disabled':''
   const controls=`<div class="actions flow">${ended?'':small('pause',paused?'恢复活动':'暂停活动',paused?'play':'pause')+small('end','结束活动','stop')}
     ${isMock?btn('refresh','模拟刷新','sync','primary small',disabled)+btn('fail','模拟限流','','small',disabled)+btn('retry','重试失败任务','','small',disabled||(!c.posts.some(p=>p.error)?'disabled':''))
-      :small('import','导入 CSV','source')+(isAPI?btn('plan','下载本地计划','download','primary small',disabled):'')}
+      :small('import','导入 CSV','source')+(isAPI?btn('plan','下载采集计划','download','primary small',disabled):'')}
     ${s.home?actionIcon('config','活动设置','settings'):''}</div>`
   const pct=Math.max(0,Math.min(100,(clock(c)-c.start)*100/(c.end-c.start)))
   const rows=c.posts.map(p=>[postLink(p),h(p.platform),human(p.published),human(p.registered),human(latest(p)?.t),p.samples.length,
@@ -136,17 +137,11 @@ export function tasks(c,s={}){
     <div class="numbers">${[['采样周期',c.intervalMinutes+' 分钟'],['最新采集',human(newest(c.posts))],[isMock?'模拟调用 / 上限':isAPI?'本地调用上限':'实际 API 调用',isMock?c.calls+' / '+c.maxCalls:isAPI?c.maxCalls:'0'],['记录快照',fmt(c.posts.reduce((n,p)=>n+p.samples.length,0))]].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>`+
     hint(isMock?'使用独立模拟时钟，每次刷新推进一期。限流后按 1、2、4、8 期退避，可手动重试。每帖每次尝试都计入模拟上限。':
       isAPI?'网页只管理计划。开始、暂停、结束、调整计划和查看实际调用量必须在本地执行，网页不会控制已导出的任务。':'仅接收已有数据。暂停或结束后仍可补录监测窗内的历史 CSV。'),controls)+
-    (isAPI?box('自托管采集',apiHelp(),small('sources','查看接入说明')):'')+
+    (isAPI?box('第一次自动采集怎么做？',apiHelp(),small('sources','查看接入说明')):'')+
     box('帖子任务 · UTC',table(['帖子','平台','发布时间','登记时间','最近采集','快照','状态 / 原因','重试时间'],rows))+
     box('活动记录 · UTC',table(['时间','操作','详情'],c.log.map(r=>[human(r.at),h(r.action),h(r.detail)])))
 }
-export const apiHelp=()=>`<p>登记 mastodon.social 本地公开原帖，下载计划。仅在本机为采集进程配置只读应用令牌，按仓库内的采集器说明运行。</p><pre>python3 -m collector init
-python3 -m collector import ~/Downloads/plan.json
-python3 -m collector start ID
-python3 -m collector loop</pre><p>将 ID 换成导入返回的活动编号。另开终端运行下列命令，导出后在当前活动导入 CSV。</p><pre>python3 -m collector status
-python3 -m collector history ID
-python3 -m collector pause ID
-python3 -m collector export ID ~/.social-trends/readings.csv</pre>${hint('恢复用 resume，永久结束用 end。计数对应点赞、回复和转嘟。网页不接收令牌，不自动同步进程状态。')}`
+export const apiHelp=apiSteps
 export function reportView(c){
   const {known,roi}=costs(c)
   return box('传播复盘报告',`<div class="paper"><div class="sectionline"><h2>${h(c.name)}</h2>${flags(c)}</div><p>${h(c.brief||c.topic||'暂无活动描述')}</p>
@@ -156,5 +151,5 @@ export function reportView(c){
     return [h(pl),ps.length,metrics[k],fmt(r.n),r.count+'/'+ps.length,ps.flatMap(p=>p.feedback).filter(f=>f.flag&&!f.done).length]
   }))}<p>${h(c.note||'尚未填写团队复盘。可补充本次结论和下次行动。')}</p>${small('note','编辑复盘结论','edit')}</div>
   ${hint('完整报告含所有平台的分期趋势、样本覆盖、排行榜、成本、评论原文与任务记录。下载文件为明文，请仅在授权范围内分享。')}
-  <div class="actions flow">${btn('report','下载完整报告 · Markdown','download','primary')}${btn('csv','快照 CSV')}${btn('comments','评论 CSV')}</div>`,small('preview','预览全文','posts'))
+  <div class="actions flow">${btn('report','下载完整报告 · Markdown','download','primary')}${btn('csv','快照 CSV')}${btn('comments','评论 CSV')+btn('aihelp','AI 整理留言')}</div>`,small('preview','预览全文','posts'))
 }
