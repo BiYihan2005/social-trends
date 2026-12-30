@@ -303,7 +303,7 @@ test('累计值回调、间隔过长或来源变化不计算增量，合法零�
   ]
   assert.deepEqual(series(c, [p], 'likes', 'delta').map(point => point.n), [null, 0, 4, null, null, null, null, null])
   assert.equal(delta(p, 2, 'likes', c), 4)
-  assert.equal(observations(p, 'likes', c), '间隔或口径不符')
+  assert.equal(observations(p, 'likes', c), '和上次的数据无法直接比较')
 })
 
 test('增长异常须复核，投流时段重叠单独标记，累计下降不当成负增长', () => {
@@ -314,8 +314,8 @@ test('增长异常须复核，投流时段重叠单独标记，累计下降不�
   p.boostTo = at(4.5)
   assert.match(observations(p, 'likes', c), /投流/)
   p.samples.push(observed(6, { likes: 20 }))
-  assert.match(observations(p, 'likes', c), /回调/)
-  assert.equal(observations(p, 'views', c), '缺少指标')
+  assert.match(observations(p, 'likes', c), /累计数比上次低/)
+  assert.equal(observations(p, 'views', c), '还没有这项数据')
 })
 
 test('评分榜限定同平台，正权重项缺失不计分，满分封顶且可调权重', () => {
