@@ -351,13 +351,13 @@ function processAction(action){
         item.tone=fd.get('tone');mark();return '已修改'
       })
     }
-    case 'adopt':case 'drop':{
-      const keep=a==='adopt'
-      if(c.cloud)return portal.review(c,{field:'found',id,keep}).then(r=>{if(r)notify(keep?'已加入，马上开始查数据':'已忽略')}).catch(showError)
+    case 'organic':case 'adopt':case 'drop':{
+      const keep=a!=='drop',kind=a==='organic'?'organic':'unknown',done=a==='organic'?'已认领':'已加入'
+      if(c.cloud)return portal.review(c,{field:'found',id,keep,kind}).then(r=>{if(r)notify(keep?done+'，马上开始查数据':'已忽略')}).catch(showError)
       const item=c.found.find(x=>x.id===id)
-      if(keep){register(c,{...item,kind:'unknown'},c.now);event(c,'加入跟踪',item.title)}
+      if(keep){register(c,{...item,kind},c.now);event(c,a==='organic'?'认领自来水':'加入跟踪',item.title)}
       c.found=c.found.filter(x=>x!==item);mark()
-      notify(keep?'已加入。点「模拟刷新」就会有数据。':'已忽略')
+      notify(keep?done+'。点「模拟刷新」就会有数据。':'已忽略')
       break
     }
     case 'check':if(c.cloud)return portal.review(c,{field:'check',id,on:!c.checked?.[id]}).catch(showError);c.checked={...c.checked,[id]:!c.checked?.[id]};mark();break

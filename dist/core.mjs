@@ -1,7 +1,7 @@
 import {canonical, encode} from './csv.mjs'
 
 export const metrics = {views:'浏览量',reads:'阅读量',impressions:'曝光量',likes:'点赞',comments:'评论',saves:'收藏',shares:'分享',reposts:'转发',quotes:'引用',bookmarks:'书签',wow:'在看'}
-export const kinds = {official:'官方发布',paid:'付费合作',partner:'非付费合作',organic:'自然传播',unknown:'待确认'}
+export const kinds = {official:'官方发布',paid:'付费合作',partner:'非付费合作',organic:'自来水',unknown:'待确认'}
 export const states = {active:'监测中',paused:'已暂停',ended:'已结束',waiting:'待开始'}
 export const profiles = {
   '小红书':['reads','likes','comments','saves','shares'],

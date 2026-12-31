@@ -141,6 +141,7 @@ footer a,footer .link{font-size:.8125rem;font-weight:500}footer .actions{gap:16p
 .sigcolumn>.hint{padding:14px 0}
 .finds{margin-top:18px}.finds h2 span{font:700 .88rem/22px var(--num);display:inline-block;min-width:22px;padding:0 6px;text-align:center;border-radius:99px;color:#fff;background:var(--brand,#4361ee)}
 .find{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:14px 0;border-top:1px solid var(--hair)}.find>div:first-child{min-width:0;flex:1}.find b{margin-left:10px;overflow-wrap:anywhere}.find small{display:block;margin-top:6px}.find .actions{flex-shrink:0}
+.tide{display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin:4px 0 14px;padding:13px 18px;border-radius:14px;color:#0b6b60;background:linear-gradient(100deg,#dff5ef,#e6eeff)}.tide .ico{color:#0e9f8a}.tide b{font:700 1.12rem/1 var(--num)}.tide small{color:inherit;opacity:.8}
 @media(max-width:640px){.find{flex-direction:column;align-items:stretch;gap:10px}}
 .sig{display:grid;grid-template-columns:38px minmax(0,1fr);gap:14px;padding:18px 0;overflow-wrap:anywhere}.sig+.sig{border-top:1px solid var(--hair)}.news .sig+.sig{border-color:#d3ece4}
 .sigicon{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;color:#55627f;background:#edf0f8}
