@@ -219,16 +219,16 @@ test('首页能进入示例或创建活动，切换平台后保留实际口径�
   const c = setup()
   post(c, 'X').samples = [sample(20, { impressions: 3200 })]
   post(c, '公众号').samples = [sample(20, { reads: 700 })]
-  const x = render(c, 'home', { platform: 'X' })
+  const x = render(c, 'home', { platform: 'X', all: false })
   assert.match(x, /体验示例 Campaign/)
   assert.match(x, /创建我的 Campaign/)
-  assert.match(x, /3,200<span>X · 曝光/)
-  assert.match(render(c, 'home', { platform: '公众号' }), /700<span>公众号 · 阅读/)
+  assert.match(x, /<span>X · 曝光<\/span>\s*<div class="bigvalue">3,200</)
+  assert.match(render(c, 'home', { platform: '公众号', all: false }), /公众号 · 阅读<\/span>\s*<div class="bigvalue">700</)
   assert.doesNotMatch(x, /3,900/)
   const delayed = post(c, '小红书', { cost: 100 })
   delayed.samples = [sample(0, { reads: 4200 }), sample(60, { likes: 120 })]
-  const home = render(c, 'home', { platform: '小红书' })
-  assert.doesNotMatch(home, /4,200<span>小红书 · 阅读|¥23\.81/)
+  const home = render(c, 'home', { platform: '小红书', all: false })
+  assert.doesNotMatch(home, />4,200<|¥23\.81/)
   assert.match(render(c, 'detail', { post: delayed.id }), /4,200/)
 })
 
@@ -275,4 +275,39 @@ test('外部文本在新首页、单帖、评论、粉丝页和复盘均转义',
     assert.ok(!html.includes('<img src=x'))
     assert.ok(html.includes('&lt;img'))
   }
+})
+
+test('提示词清单完整、不向人索要密钥，并和文档一致',async()=>{
+  const {prompts,promptDoc}=await import('../dist/prompts.mjs')
+  const {promptList,setupGuide,teamGuide,desktopGuide}=await import('../dist/guide.mjs')
+  const {sheet,looksSensitive}=await import('../dist/csv.mjs')
+  const {readFileSync}=await import('node:fs')
+  assert.equal(new Set(prompts.map(p=>p.id)).size,prompts.length)
+  for(const p of prompts){
+    assert.match(p.text,/【/,p.id)
+    assert.ok(!looksSensitive(p.text,'note'),p.id)
+    if(!['table','extend'].includes(p.id))assert.match(p.text,/不要让我把密码、API Key 或数据库连接串发给你/,p.id)
+  }
+  assert.ok(prompts.find(p=>p.id==='table').text.includes(sheet.trim()))
+  assert.equal(readFileSync(new URL('../docs/prompts.md',import.meta.url),'utf8'),promptDoc())
+  assert.match(promptList('fix'),/<details open id="prompt-fix">/)
+  // Every prompt button in the guides points at a real prompt.
+  const pages=setupGuide()+teamGuide()+desktopGuide()
+  for(const [,id] of pages.matchAll(/data-act="prompts:([^"]+)"/g))assert.ok(prompts.some(p=>p.id===id),id)
+  for(const name of ['TikHub','TwittrAPI','XPOZ','Supabase','Neon'])assert.ok(pages.includes(name),name)
+})
+
+test('首页默认汇总全部平台的成本，阅读和曝光分平台列出', () => {
+  const c = setup()
+  post(c, 'X', { cost: 300, boost: 50 }).samples = [sample(20, { impressions: 3200, likes: 10, comments: 2 })]
+  post(c, '公众号', { cost: 200 }).samples = [sample(20, { reads: 700, likes: 5 })]
+  post(c, '小红书', { cost: 100 }).samples = [sample(20, { likes: 8, saves: 4 })]
+  c.extra = 40; c.budget = 600
+  const html = render(c, 'home')
+  assert.match(html, /<span>总成本<\/span><div class="bigvalue">¥690</)
+  assert.match(html, /超出 ¥90/)
+  assert.match(html, /成本构成：X ¥350，公众号 ¥200，小红书 ¥100，其他 ¥40/)
+  for (const text of ['3,200', '700', '¥600', '¥50']) assert.ok(html.includes(text), text)
+  assert.match(html, /总互动<\/small><strong>29</)
+  assert.doesNotMatch(html, /3,900/)
 })

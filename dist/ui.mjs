@@ -19,7 +19,12 @@ const paths={
   edit:'M4 16 17 3 21 7 8 20 3 21Z M14 6l4 4',
   help:'M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0 M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3 M12 17v.1',
   check:'M4 12l5 5 11-11', grid:'M3 3h7v7H3Z M14 3h7v7h-7Z M3 14h7v7H3Z M14 14h7v7h-7Z',
-  chart:'M4 20V9 M12 20V4 M20 20v-7',dots:'M5 12h.2 M12 12h.2 M19 12h.2'
+  chart:'M4 20V9 M12 20V4 M20 20v-7',dots:'M5 12h.2 M12 12h.2 M19 12h.2',
+  back:'M19 12H5 M11 6l-6 6 6 6',go:'M5 12h14 M13 6l6 6-6 6',
+  people:'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 21c0-9 12-9 12 0 M16 4a4 4 0 0 1 0 8 M18 14.500c3 .8 4 3 4 6.500',
+  alert:'M12 3 22 20H2Z M12 10v4 M12 17v.1',rise:'M3 17 9 11l4 4 8-9 M15 6h6v6',
+  spend:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 7l4 5 4-5 M12 12v6 M9 13h6 M9 16h6',
+  talk:'M4 4h16v12h-8l-5 5v-5H4Z M8 8h8 M8 12h5'
 }
 export const icon=(name,size=18)=>`<svg class="ico" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]||paths.chart}"/></svg>`
 export const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
@@ -31,7 +36,7 @@ export const empty=msg=>`<div class="empty">${icon('layers',26)}<div>${esc(msg)}
 export const table=(fields,rows)=>rows.length?`<div class="scroll"><table><thead><tr>${fields.map(f=>`<th>${esc(f)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(td=>`<td>${td}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty('暂无符合条件的数据')
 export const box=(title,content,action='',cl='')=>`<section class="box ${cl}"><div class="boxhead"><h2>${esc(title)}</h2>${action}</div>${content}</section>`
 export const dot=(color)=>`<i class="dot" style="background:${color}"></i>`
-export const palette=['#405fea','#24b5a4','#ff9b55','#9c7ae9','#c7cedb']
+export const palette=['#4361ee','#0e9f8a','#ef6c35','#9c7ae9','#c7cedb']
 export const badge=(name,cl='')=>`<span class="badge ${cl}">${esc(name)}</span>`
 export const hint=text=>`<p class="hint">${esc(text)}</p>`
 export const date=t=>new Date(t).toISOString().slice(0,10).replaceAll('-','.')
@@ -67,7 +72,7 @@ export function chart(data,other,unit,interval,compact=false){
     if(seg.length)segments.push(seg)
     return segments.map(points=>{
       const d=linePath(points),[xx,yy]=last(points)
-      return `${fill?`<path fill="url(#fill-${id})" d="${d}L${xx} ${h}H${points[0][0]}Z"/>`:''}<path d="${d}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/><circle cx="${xx}" cy="${yy}" r="4.5" stroke="white" stroke-width="2" fill="${color}"/>`
+      return `${fill?`<path fill="url(#fill-${id})" d="${d}L${xx} ${h}H${points[0][0]}Z"/>`:''}<path d="${d}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>${[['#fff',12],[color,8]].map(([c,n])=>`<path d="M${xx} ${yy}l.01 0" stroke="${c}" stroke-width="${n}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('')}`
     }).join('')
   }
   const g=[0,1,2,3,4],labels=Array.from({length:Math.min(7,data.length)},(_,i)=>data[Math.round(i*(data.length-1)/Math.max(1,Math.min(6,data.length-1)))].t)
@@ -76,7 +81,7 @@ export function chart(data,other,unit,interval,compact=false){
   return `<div class="chart" tabindex="0" role="img" aria-label="${esc(unit)}趋势，左右键查看数据" data-chart="${esc(JSON.stringify(desc))}" data-unit="${esc(unit)}" data-multi="${other.length>0}">
     <div class="yaxis">${g.map(i=>`<span style="bottom:${i*25}%">${fmt(grid*i)}</span>`).join('')}</div>
     <div class="plot"><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-      <defs><linearGradient id="fill-${id}" x2="0" y2="1"><stop stop-color="#4663ff" stop-opacity=".20"/><stop offset="1" stop-color="#4663ff" stop-opacity=".012"/></linearGradient></defs>
+      <defs><linearGradient id="fill-${id}" x2="0" y2="1"><stop stop-color="#4361ee" stop-opacity=".20"/><stop offset="1" stop-color="#4361ee" stop-opacity=".01"/></linearGradient></defs>
       ${g.map(i=>`<path d="M0 ${y(grid*i)}H${w}" stroke="#dee4ee" stroke-dasharray="${i?'4 5':'0'}"/>`).join('')}
       ${draw(data,palette[0],true)}${draw(other,palette[1],false)}</svg><span class="cursor"></span></div>
     <div class="xaxis">${labels.map(t=>`<span style="left:${duration?(t-first)*100/duration:50}%">${human(t).slice(duration>86400000*2?0:6,duration>86400000*2?5:11)}</span>`).join('')}</div>

@@ -1,10 +1,11 @@
+import {promoTable} from './alerts.mjs'
 import {hosted,account,cloudStatus} from './cloud.mjs'
 import {apiSteps} from './guide.mjs'
 import {spend,metrics,profiles,kinds,states,status,clock,fmt,money,label,score,costs,efficiency,series,summary,ranking,cohort,delta,latest,last,fans,windowEnd,windowStart,observations,iso} from './core.mjs'
 import {esc as h,icon,btn,small,actionIcon,empty,table,box,select,field,area,pick,palette,badge,hint,line,panel,date,human,flower,dot,spark,chart} from './ui.mjs'
 export const sources={
   csv:'我有 Excel 表格（导入 CSV）',
-  ...hosted?{api:'网页自动采集'}:{portal:'网页自动采集（需团队工作区）',api:'本机采集（已有电脑助手）'},
+  ...hosted?{api:'网页自动采集'}:{portal:'网页自动采集（需要团队网站）',api:'用自己的电脑采集（需要电脑助手）'},
   mock:'体验 demo 示例'
 }
 export const cloudMode=c=>hosted&&c.source==='api'
@@ -112,13 +113,13 @@ export function discussion(c,s){
   }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('系统按关键词归类，一条评论可有多个主题。反话和否定句容易分错，请点「复核」确认。'),small('topic:全部','全部主题'))}</div>`+
     box('用户反馈 · '+(s.interest||'')+' '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
     (content.map(f=>`<article class="feedback"><div><div class="meta">${badge(f.tone,f.tone==='负向'?'warm':f.tone==='正向'?'good':'')} ${h(f.topics.join(' · '))} · ${human(f.t)} · ${f.reviewed?'已复核':'按关键词判断'}</div>
-      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。平台显示的评论总数可能多于能看到的原文条数。')),small('aihelp','用 AI 整理评论')+small('comments','导出全部评论','download'))
+      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。平台显示的评论总数可能多于能看到的原文条数。')),`<div class="actions flow">${small('aihelp','用 AI 整理评论')}${small('comments','导出全部评论','download')}</div>`)
 }
 export function effects(c,s){
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform),current=cohort(c,ps)
   const {known,missing,roi}=costs(c)
   const rule=Object.entries(c.weights).filter(([,v])=>v>0).map(([k,v])=>metrics[k]+' × '+v).join(' + ')
-  return box('预算与回报 · 全平台',`<div class="numbers">${[['计划预算',money(c.budget)],['已填费用',money(known)],['缺合作费',missing+' 篇'],['商业 ROI',roi==null?'—':fmt(roi)+'%']].map(([k,n])=>`<div><small>${k}</small><strong>${n}</strong></div>`).join('')}</div>`+
+  return promoTable(c,s.platform)+box('预算与回报 · 全平台',`<div class="numbers">${[['计划预算',money(c.budget)],['已填费用',money(known)],['缺合作费',missing+' 篇'],['商业 ROI',roi==null?'—':fmt(roi)+'%']].map(([k,n])=>`<div><small>${k}</small><strong>${n}</strong></div>`).join('')}</div>`+
     hint('商业 ROI（投资回报率）=（本次活动带来的新增毛利 − 总成本）÷ 总成本 × 100%。总成本包括合作费、投流费和其他成本。确认新增毛利来自本次活动，且成本已填全、合计大于 0 后，才显示结果。'),small('config','填写成本与毛利','settings'))+
     box('各项指标的成本 · '+s.platform,table(['指标','计入篇数','帖子总费用','累计次数','每次成本','每千次成本'],keys.map(k=>{
       const e=efficiency(c,s.platform,k);return [metrics[k],e.count,money(e.spend),fmt(e.value),e.unit==null?'—':'¥'+e.unit.toLocaleString('en-US',{maximumSignificantDigits:6}),money(e.unit==null?null:e.unit*1000)]

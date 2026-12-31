@@ -1,6 +1,8 @@
 import { encode } from './csv.mjs'
 import { hosted } from './cloud.mjs'
 import { facts, fanRange } from './channels.mjs'
+import { signals, signalNames } from './signals.mjs'
+import { eventsOf, around, stepOf, launchDay } from './conversion.mjs'
 import {
   spend, clock, cohort, costs, efficiency, fmt, iso, kinds, label, last, latest, windowEnd,
   metrics, money, ranking, series, states, status, summary
@@ -208,6 +210,20 @@ function comments(lines, items, pending, ref) {
       fmt(f.likes), f.irony == null ? '—' : f.irony ? '是' : '否', md(f.text)]))
 }
 
+function conversions(lines, c, ref) {
+  const data = c.conversion
+  if (!data?.points.length) return
+  const events = eventsOf(c), step = stepOf(data.points), launch = events[0] && step < 86400000 ? launchDay(data.points, events[0].t) : null
+  const cell = n => n == null ? '—' : fmt(Math.round(n * 10) / 10)
+  lines.push('## 转化数据 · ' + md(data.name), '')
+  if (launch) lines.push('第一篇帖子发布后 ' + launch.hours + ' 小时新增 ' + fmt(launch.now) + '，前一天同一时段是 ' + fmt(launch.was) + '。', '')
+  table(lines, ['时间', '事件', '帖子', '前 3 个时段平均', '后 3 个时段平均', '前一天同一时段'], events.map(e => {
+    const r = around(data.points, e.t, step)
+    return [date(e.t), e.name, ref(e.p) + ' ' + md(label(e.p)), cell(r.before), cell(r.after), cell(r.dayAgo)]
+  }))
+  lines.push('几件事离得近时，分不清是谁带来的。', '')
+}
+
 export function report(c) {
   const groups = c.platforms.map(platform => groupData(c, platform))
   const refs = new Map(c.posts.map((p, i) => [p.id, 'P' + String(i + 1).padStart(2, '0')]))
@@ -247,7 +263,16 @@ export function report(c) {
     return [md(g.platform), date(g.end), g.times.length + '/' + g.posts.length, g.ranked.length,
       top.length ? top.map(row => ref(row.p)).join('、') + '（' + fmt(top[0].n) + ' 分）' : '—']
   }))
+  const found = signals(c)
+  if (found.length) {
+    lines.push('## 异常与亮点', '', '按固定规则从采样数据里找出来的，只能说明需要核实，不能当成结论。「说明」里的时间是北京时间。', '')
+    table(lines, ['类型', '帖子', '平台', '时间', '说明', '状态'], found.map(x =>
+      [signalNames[x.kind], ref(x.p) + ' ' + md(label(x.p)), md(x.p.platform), date(x.at), md(x.text), x.done ? '已处理' : x.level === 'good' ? '亮点' : '待处理']))
+  }
+  conversions(lines, c, ref)
   lines.push('## 数据缺口与下一步', '')
+  const fake = found.filter(x => x.kind === 'fake' && !x.done)
+  if (fake.length) lines.push('- ' + fake.map(x => ref(x.p)).join('、') + ' 疑似刷量，结算前请先向博主核实。')
   if (!c.posts.length) lines.push('- 先登记首发与合作帖子，再按平台核对发布时间与同一时段的累计数。')
   if (missing) lines.push('- ' + missing + ' 篇帖子还没有数据。请检查登记时间是否在监测时段内。')
   if (failures.length) lines.push('- 先核实失败原因和剩余额度，再重试 ' + failures.map(ref).join('、') + '。')

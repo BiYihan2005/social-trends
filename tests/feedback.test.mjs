@@ -2,6 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { eligibleFeedback, summarizeFeedback } from '../cloud/feedback.mjs'
+import { aiServices, modelOK } from '../dist/models.mjs'
+import { looksSensitive } from '../dist/csv.mjs'
 
 const placeholder = 'offline-placeholder'
 const comments = [{id: 'C1', text: '批量导出很慢，希望能显示进度。'}, {id: 'C2', text: '好用'}]
@@ -195,4 +197,66 @@ test('concurrent previews and edits cannot change the evidence checked after sub
   const second = summarizeFeedback(copy, placeholder, () => answer())
   assert.match(await first, /批量导出很慢/)
   await assert.rejects(second, failure)
+})
+
+// Shapes follow each vendor's public documentation. No vendor is contacted.
+const chat = (data = analysis, change = {}) => ({choices: [{finish_reason: 'stop', ...change,
+  message: {role: 'assistant', content: JSON.stringify(data), reasoning_content: '思考过程', ...change.message}}]})
+const claude = (change = {}) => ({type: 'message', role: 'assistant', stop_reason: 'end_turn',
+  content: [{type: 'thinking', thinking: ''}, {type: 'text', text: JSON.stringify(analysis)}], ...change})
+const reply = data => new Response(JSON.stringify(data))
+
+test('every AI service gets one request at its fixed address with only the reviewed text', async () => {
+  for (const [name, service] of Object.entries(aiServices)) {
+    assert.ok(service.models.length && service.models.every(modelOK) && !service.models.some(m => looksSensitive(m, 'model')), name)
+    assert.equal(new URL(service.url).protocol, 'https:')
+    if (name === 'openai') continue
+    const calls = []
+    const draft = await summarizeFeedback(comments, placeholder, (url, init) => {
+      calls.push({url, init})
+      return reply(name === 'claude' ? claude() : chat())
+    }, name)
+    assert.match(draft, /C1　「批量导出很慢」/)
+    assert.ok(!draft.includes('思考过程'))
+    assert.equal(calls.length, 1)
+    const [{url, init}] = calls, body = JSON.parse(init.body)
+    assert.equal(url, service.url)
+    assert.equal(init.redirect, 'error')
+    assert.equal(body.model, service.models[0])
+    assert.deepEqual(JSON.parse(body.messages.at(-1).content), comments)
+    assert.ok(!init.body.includes(placeholder))
+    if (name === 'claude') {
+      assert.equal(init.headers['x-api-key'], placeholder)
+      assert.ok(!init.headers.Authorization && init.headers['anthropic-version'])
+      assert.equal(body.output_config.format.type, 'json_schema')
+    } else {
+      assert.equal(init.headers.Authorization, 'Bearer ' + placeholder)
+      assert.match(body.messages[0].content, /JSON/)
+      assert.equal(body.response_format.type, service.schema ? 'json_schema' : 'json_object')
+    }
+  }
+})
+
+test('a member can change the model name but not the service list', async () => {
+  let body
+  await summarizeFeedback(comments, placeholder, (url, init) => { body = JSON.parse(init.body); return reply(chat()) }, 'glm', 'glm-5.3-flash')
+  assert.equal(body.model, 'glm-5.3-flash')
+  let calls = 0
+  for (const [provider, model] of [['unknown'], ['toString'], ['glm', ''], ['glm', 'a\nb'], ['glm', 'x'.repeat(81)]]) {
+    await assert.rejects(summarizeFeedback(comments, placeholder, () => { calls++ }, provider, model), failure)
+  }
+  assert.equal(calls, 0)
+})
+
+test('cut-off, refused, empty or tool replies from other services cannot become a draft', async () => {
+  for (const bad of [{choices: []}, {error: {message: 'hidden'}}, chat(analysis, {finish_reason: 'length'}),
+    chat(analysis, {message: {content: ''}}), chat(analysis, {message: {content: '   '}}), chat(analysis, {message: {refusal: 'no'}}),
+    chat(analysis, {message: {tool_calls: [{}]}}), {choices: [...chat().choices, ...chat().choices]},
+    chat({...analysis, feedback: [{...finding, evidence: [{id: 'C1', quote: '编造的原话'}]}]})]) {
+    await assert.rejects(summarizeFeedback(comments, placeholder, () => reply(bad), 'deepseek'), failure)
+  }
+  for (const bad of [claude({stop_reason: 'refusal'}), claude({stop_reason: 'max_tokens'}), claude({stop_reason: 'schema_enforcement_failed'}),
+    claude({content: []}), claude({content: [{type: 'tool_use'}]})]) {
+    await assert.rejects(summarizeFeedback(comments, placeholder, () => reply(bad), 'claude'), failure)
+  }
 })
