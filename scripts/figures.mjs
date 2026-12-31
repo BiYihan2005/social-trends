@@ -55,15 +55,15 @@ function cover(name,w){
 ${sea(W,H,492,58)}
 <g clip-path="url(#word)"><rect width="${W}" height="${H}" fill="#fff"/>${bands}</g>
 ${w.rest}
-${logo(1000,50,30)}${text(1040,72,'Social Trends',19,'#fff','font-weight="600"')}</g>`)
+${logo(1000,50,30)}${text(1040,72,'SocialTrends',19,'#fff','font-weight="600"')}</g>`)
 }
 const about='底部四层声浪，按 demo 示例里三个平台和全部帖子每个时段的涨幅画成'
-cover('cover.svg',{title:'声浪 Making Waves，Social Trends 社媒传播监测与复盘',desc:about,band:[70,620],cuts:[194,230,264],
+cover('cover.svg',{title:'声浪 Making Waves，SocialTrends 社媒传播监测与复盘',desc:about,band:[70,620],cuts:[194,230,264],
   word:`<text x="62" y="268" font-size="262" font-weight="700" font-family="${brush}" letter-spacing="-14">声浪</text>`,
   rest:text(604,236,'Making Waves',74,'#dfe8ff',`font-style="italic" font-family="${latin}"`)
     +text(84,374,'社媒传播监测与复盘',32,'#fff',`font-weight="700" font-family="${serif}" letter-spacing="2"`)
     +text(84,410,'小红书　公众号　X',18,'#b9c8f2',`font-family="${serif}"`)})
-cover('cover.en.svg',{title:'Making Waves. Social Trends, social campaign monitoring and review',desc:'The four waves are the reach gained over the demo campaign, for each of three platforms and in total',band:[60,1160],cuts:[208,234,258],
+cover('cover.en.svg',{title:'Making Waves. SocialTrends, social campaign monitoring and review',desc:'The four waves are the reach gained over the demo campaign, for each of three platforms and in total',band:[60,1160],cuts:[208,234,258],
   word:`<text x="74" y="268" font-size="154" font-style="italic" font-weight="600" font-family="${latin}" letter-spacing="-2">Making Waves</text>`,
   rest:text(84,350,'Social campaign monitoring and review',33,'#fff',`font-family="${latin}"`)
     +text(84,390,'rednote,  WeChat,  X',19,'#b9c8f2',`font-family="${latin}"`)})
@@ -90,12 +90,12 @@ ${w.views.map(([a,b],i)=>`<circle cx="514" cy="${132+i*77}" r="6" fill="${['#ff8
 ${arrow('M756 294H806Q828 294 828 272V198Q828 176 850 176H862')}${arrow('M806 294Q828 294 828 316V390Q828 412 850 412H862')}
 ${card(872,92,284,168,...w.out[0],'#ef6c35')}${card(872,328,284,168,...w.out[1],'#ef6c35')}`)
 }
-flow('flow.svg',{title:'Social Trends 使用流程',desc:'先选一种数据来源，再在网页里看提醒、趋势、费用和评论，最后导出复盘报告和数据表格',
+flow('flow.svg',{title:'SocialTrends 使用流程',desc:'先选一种数据来源，再在网页里看提醒、趋势、费用和评论，最后导出复盘报告和数据表格',
   heads:['先把数据放进来','在网页里看','最后拿走'],
   cards:[['demo 示例',['打开网站就能看','27 篇模拟的帖子']],['自己的投放表',['Excel 存成 CSV 再导入','不花钱，也不用 API Key']],['自动采集',['登记帖子链接，到点自己去查','可以用自己的电脑','也可以开一个团队网站']]],
   views:[['监测提醒','哪几篇有问题，哪几篇涨得好'],['帖子趋势','什么时候涨的，涨了多少'],['费用和投流','每千次阅读花了多少钱'],['用户评论','大家在问什么，哪些还没回'],['转化数据','发帖后申请量有没有变多']],
   out:[['复盘报告',['各平台的趋势和排名','费用和投放效果','用户原话和你写的结论','存成 Markdown 文件']],['数据表格',['每次记录的数据 CSV','评论 CSV','可以用 Excel 打开','也可以留着以后复查']]]})
-flow('flow.en.svg',{title:'How Social Trends is used',desc:'Choose a data source, read alerts, trends, costs and comments on the site, then export a report and tables',
+flow('flow.en.svg',{title:'How SocialTrends is used',desc:'Choose a data source, read alerts, trends, costs and comments on the site, then export a report and tables',
   heads:['Bring data in','Read it on the site','Take it away'],
   cards:[['Demo campaign',['Open the site and look around','27 simulated posts']],['Your own spreadsheet',['Save Excel as CSV and import','Free, no API key needed']],['Automatic collection',['Register links, checked on schedule','On your own computer,','or on a team site you deploy']]],
   views:[['Alerts','Posts in trouble or taking off'],['Post trends','When it grew, and how much'],['Cost and promotion','What a thousand reads cost'],['Comments','Questions, and open replies'],['Conversions','Did sign-ups rise after posting']],
@@ -110,7 +110,7 @@ ${lane(188,190,'#8f6ae0',...w.b)}${node(330,240,190,86,...w.n[3])}${arrow('M520 
 ${lane(396,266,'#4361ee',...w.c)}${node(330,486,190,86,...w.n[7])}${arrow('M520 529H596',true)}${node(606,450,240,158,...w.n[8],true)}${arrow('M846 490H884Q900 490 900 474V464Q900 452 912 452H922',true)}${arrow('M846 529H922',true)}${arrow('M846 568H884Q900 568 900 584V594Q900 606 912 606H922',true)}
 ${node(932,414,210,72,...w.n[9])}${node(932,494,210,72,...w.n[10])}${node(932,574,210,72,...w.n[11])}`)
 }
-architecture('architecture.svg',{title:'Social Trends 三种用法的数据走向',desc:'导入表格时数据只在浏览器里。用自己的电脑采集时，电脑助手去查数据并存在本机。团队网站由 Cloudflare Worker 按时查数据，存进团队自己的 Supabase。',
+architecture('architecture.svg',{title:'SocialTrends 三种用法的数据走向',desc:'导入表格时数据只在浏览器里。用自己的电脑采集时，电脑助手去查数据并存在本机。团队网站由 Cloudflare Worker 按时查数据，存进团队自己的 Supabase。',
   a:['导入表格',['数据只在你的浏览器里','不会上传']],b:['用自己的电脑',['电脑助手按时去查','查的时候电脑要开着','API Key 只在这台电脑上']],c:['团队网站',['后台按时去查，电脑可以关','要登录才能看','API Key 加密后存进数据库','网站和数据库','都在你们自己的账号里']],
   n:[['投放表',['存成 CSV']],['浏览器里的网页',['算增量、画图、出报告']],['报告和表格',['下载到电脑']],['网页',['导出计划，导回结果']],['电脑助手',['Python 写的，自带界面']],['数据服务'],['本机或自己的数据库'],['网页',['同事各自登录']],['Cloudflare Worker',['核对身份和权限','每分钟看有没有到期的帖子','查数据，写回数据库','加密保存 API Key']],['数据服务',['TikHub、TwittrAPI、XPOZ']],['Supabase',['账号、活动、使用记录']],['AI 模型，可选',['确认以后才会发送评论']]]})
 architecture('architecture.en.svg',{title:'Where data goes in each of the three setups',desc:'Imported files stay in the browser. The desktop helper collects and stores data locally. A team site uses a Cloudflare Worker and the team’s own Supabase project.',
