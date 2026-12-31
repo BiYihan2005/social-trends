@@ -796,14 +796,16 @@ test('关键词找帖：没有帖子也能开始，找到的可以加入或忽�
   const current=()=>row(A).workspace.campaigns[0]
   assert.equal(current().found.length,2)
   assert.equal(current().posts.length,0)
-  const edit=(id,keep)=>a.call({op:'review',id:c.id,edit:{field:'found',id,keep}})
+  const edit=(id,keep,kind)=>a.call({op:'review',id:c.id,edit:{field:'found',id,keep,kind}})
   const [one,two]=current().found
   ok(await edit(two.id,false))
-  ok(await edit(one.id,true))
+  assert.equal((await edit(one.id,true,'paid')).body.error,'invalid')
+  ok(await edit(one.id,true,'organic'))
   assert.equal((await edit(one.id,true)).body.error,'invalid')
   assert.equal(row(A).due,state.now)
   await run()
   assert.equal(current().posts[0].url,'https://mp.weixin.qq.com/s/found_article_1')
+  assert.equal(current().posts[0].kind,'organic')
   assert.equal(current().posts[0].samples[0].reads,100)
   assert.equal(state.requests.length,2)
 })

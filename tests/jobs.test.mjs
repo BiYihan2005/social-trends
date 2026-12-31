@@ -439,10 +439,11 @@ test('a keyword search lists new posts, adds only as many as allowed, and never 
   assert.equal(perform(state, {metrics: {likes: 1}}).url, 'https://x.com/i/status/21')
   assert.equal(perform(state, {found: [row(22, 'demo 7 又一次'), row(24, 'demo 7')]}).word, 'Demo 7')
   assert.equal(c.found.length, 2)
-  adopt(state, c.id, c.found[0].id, true, now)
+  adopt(state, c.id, c.found[0].id, true, now, 'organic')
   adopt(state, c.id, c.found[0].id, false, now)
   assert.throws(() => adopt(state, c.id, c.found[0].id, true, now), /invalid_state/)
   assert.equal(c.posts.length, 2)
+  assert.equal(c.posts[1].kind, 'organic')
   // A new post is checked right away, and the next search is an hour later.
   assert.equal(perform(state, {metrics: {likes: 1}}).url, 'https://x.com/i/status/22')
   assert.equal(reserve(state, now, services), null)

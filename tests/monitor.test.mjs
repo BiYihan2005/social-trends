@@ -323,9 +323,11 @@ test('找到的新帖只列出待处理的，文字不会变成网页代码，�
   const html=foundBox(c)
   assert.doesNotMatch(html,/<script>/)
   assert.equal([...html.matchAll(/data-act="adopt:/g)].length,2)
+  assert.equal([...html.matchAll(/data-act="organic:/g)].length,2)
   register(c,{...c.found[2],kind:'unknown'},c.now)
   assert.equal(c.posts.length,before+1)
   assert.equal(foundBox({...c,found:[]}),'')
+  assert.match(foundBox({...c,found:[]},false,'<p>已认领</p>'),/已认领/)
   const live={...c,source:'api',found:[{id:'1',platform:'X',url:'javascript:alert(1)',title:'x',word:'y',at:1}]}
   assert.doesNotMatch(foundBox(live),/javascript:/)
 })
