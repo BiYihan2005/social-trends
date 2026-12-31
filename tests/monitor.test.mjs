@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { campaign, costs, efficiency, importRows, iso, register, spend, windowEnd } from '../dist/core.mjs'
+import { campaign, costs, efficiency, importRows, iso, plan, register, spend, windowEnd } from '../dist/core.mjs'
 import { encode, parse } from '../dist/csv.mjs'
 import { facts, fanRange, lanes } from '../dist/channels.mjs'
 import { makeDemo, tick } from '../dist/mock.mjs'
@@ -297,17 +297,41 @@ test('提示词清单完整、不向人索要密钥，并和文档一致',async(
   for(const name of ['TikHub','TwittrAPI','XPOZ','Supabase','Neon'])assert.ok(pages.includes(name),name)
 })
 
-test('首页默认汇总全部平台的成本，阅读和曝光分平台列出', () => {
+test('首页默认汇总全部平台，只放曝光、转发、成本、CPM 和帖子数', () => {
   const c = setup()
-  post(c, 'X', { cost: 300, boost: 50 }).samples = [sample(20, { impressions: 3200, likes: 10, comments: 2 })]
-  post(c, '公众号', { cost: 200 }).samples = [sample(20, { reads: 700, likes: 5 })]
-  post(c, '小红书', { cost: 100 }).samples = [sample(20, { likes: 8, saves: 4 })]
-  c.extra = 40; c.budget = 600
+  post(c, 'X', { cost: 300, boost: 50 }).samples = [sample(20, { impressions: 3200, reposts: 5, quotes: 1, likes: 10 })]
+  post(c, '公众号', { cost: 200 }).samples = [sample(20, { reads: 800, shares: 5 })]
+  post(c, '小红书').samples = [sample(20, { likes: 8, shares: 4 })]
+  c.extra = 40
   const html = render(c, 'home')
-  assert.match(html, /<span>总成本<\/span><div class="bigvalue">¥690</)
-  assert.match(html, /超出 ¥90/)
-  assert.match(html, /成本构成：X ¥350，公众号 ¥200，小红书 ¥100，其他 ¥40/)
-  for (const text of ['3,200', '700', '¥600', '¥50']) assert.ok(html.includes(text), text)
-  assert.match(html, /总互动<\/small><strong>29</)
-  assert.doesNotMatch(html, /3,900/)
+  assert.match(html, /<span>总曝光<\/span>\s*<div class="bigvalue">4,000</)
+  assert.match(html, /X 曝光 \+ 公众号阅读<\/small><small>本期有数据 2\/3 帖</)
+  assert.match(html, /成本构成：X ¥350，公众号 ¥200，其他 ¥40/)
+  assert.match(html, /总转发分享<\/small><strong>15</)
+  assert.match(html, /总成本<\/small><strong>¥590</)
+  assert.match(html, /总 CPM<\/small><strong>¥137\.5</)
+  assert.match(html, /已发布帖子<\/small><strong>3 篇</)
+  assert.doesNotMatch(html, /合作费<\/small>|投流费<\/small>|其他成本<\/small>/)
+})
+
+test('找到的新帖只列出待处理的，文字不会变成网页代码，加入后按正常帖子登记',async()=>{
+  const {foundBox,pending}=await import('../dist/discover.mjs')
+  const c=makeDemo(),before=c.posts.length
+  assert.equal(pending(c).length,3)
+  c.found[0].title='<script>alert(1)</script>'
+  c.found[1].dropped=true
+  const html=foundBox(c)
+  assert.doesNotMatch(html,/<script>/)
+  assert.equal([...html.matchAll(/data-act="adopt:/g)].length,2)
+  register(c,{...c.found[2],kind:'unknown'},c.now)
+  assert.equal(c.posts.length,before+1)
+  assert.equal(foundBox({...c,found:[]}),'')
+  const live={...c,source:'api',found:[{id:'1',platform:'X',url:'javascript:alert(1)',title:'x',word:'y',at:1}]}
+  assert.doesNotMatch(foundBox(live),/javascript:/)
+})
+
+test('电脑助手的计划里不带只有团队网站才有的选项',()=>{
+  const c=campaign({source:'api',name:'计划',platforms:['X'],features:['comments','mentions','discover'],searchWords:'新品',maxCalls:20})
+  register(c,{platform:'X',url:'https://x.com/i/status/77'})
+  assert.deepEqual(plan(c).campaign?.features??plan(c).features,['comments'])
 })

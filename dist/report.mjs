@@ -320,6 +320,6 @@ export function report(c) {
     lines.push('### 操作记录', '')
     table(lines, ['时间', '操作'], c.log.map(event => [date(event.at), md(event.action)]))
   }
-  lines.push(dataset(c) + ' · Social Trends', '')
+  lines.push(dataset(c) + ' · SocialTrends', '')
   return lines.join('\n')
 }

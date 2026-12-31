@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {campaign, register} from '../dist/core.mjs'
-import {configure, control, nextDue, reserve, settle} from '../cloud/jobs.mjs'
+import {adopt, configure, control, nextDue, reserve, settle} from '../cloud/jobs.mjs'
 
 const now = Date.UTC(2030, 0, 1)
 const minute = 60_000, hour = 60 * minute
@@ -221,8 +221,11 @@ test('pause, resume, edits and end invalidate prior reservations without refundi
   const at = now + 5 * minute
   const next = reserve(state, at, services)
   configure(state, c, at)
-  assert.equal(settle(state, next, {metrics: {likes: 7}}, '', at), 0)
+  // Both campaigns are due together. Only the one that was not edited keeps the answer.
+  assert.equal(settle(state, next, {metrics: {likes: 7}}, '', at), 1)
+  assert.equal(second.posts[0].samples.length, 2)
   const updated = state.campaigns[0]
+  assert.deepEqual(updated.posts[0].samples, [])
   assert.equal(updated.calls, 2)
   control(state, c.id, 'end', at)
   assert.throws(() => control(state, c.id, 'resume', at), /invalid_state/)
@@ -248,21 +251,27 @@ test('quota is charged on reservation; final result survives and resubmission ca
   assert.equal(revised.calls, 2)
 })
 
-test('failed attempts use bounded backoff and require manual recovery after the retry limit', () => {
+test('failed attempts back off, then try once per round, and unreadable answers wait for a person', () => {
   const {state, c, p} = plan()
   let at = now
-  for (const delay of [1, 2, 4, null]) {
+  // The planned times are now, +5, +10 and so on. The fourth failure is at +7.
+  for (const next of [1, 3, 7, 10, 15]) {
     perform(state, null, 'transport', at)
     assert.equal(c.cloud.error, 'transport')
     assert.equal(c.cloud.lastAttemptAt, at)
-    assert.equal(nextDue(state, at, services), delay ? at + delay * minute : null)
-    if (delay) {
-      at += delay * minute
-      assert.equal(reserve(state, at - 1, services), null)
-    }
+    assert.equal(nextDue(state, at, services), now + next * minute)
+    at = now + next * minute
+    assert.equal(reserve(state, at - 1, services), null)
+  }
+  const odd = plan()
+  let when = now
+  for (const delay of [1, 2, 4, null]) {
+    perform(odd.state, null, 'invalid_payload', when)
+    assert.equal(nextDue(odd.state, when, services), delay ? when + delay * minute : null)
+    when += (delay ?? 0) * minute
   }
   assert.deepEqual(p.samples, [])
-  assert.equal(c.calls, 4)
+  assert.equal(c.calls, 5)
   control(state, c.id, 'pause', at)
   control(state, c.id, 'resume', at)
   perform(state, {metrics: {likes: 1}}, '', at)
@@ -384,4 +393,98 @@ test('a response crossing the window boundary is discarded, including during key
   control(other.state, other.c.id, 'pause', now + minute)
   assert.equal(other.c.state, 'ended')
   assert.equal(nextDue(other.state, now + minute, services), null)
+})
+
+test('a late check keeps the planned times, and two checks stay half an interval apart', () => {
+  const {state, c} = plan({intervalMinutes: 20})
+  perform(state, {metrics: {likes: 1}})
+  perform(state, {metrics: {likes: 2}}, '', now + 26 * minute)
+  assert.equal(c.cloud.nextAt, now + 40 * minute)
+  perform(state, {metrics: {likes: 3}}, '', now + 55 * minute)
+  assert.equal(c.cloud.nextAt, now + 80 * minute)
+})
+
+test('comments follow pages up to the limit and stop early once a page brings nothing new', () => {
+  const {state, c, p} = plan({features: ['comments'], commentPages: 3, maxCalls: 50})
+  const page = (ids, next) => ({comments: ids.map(id => ({id, text: '留言 ' + id})), ...next ? {next} : {}})
+  perform(state, {metrics: {comments: 9}})
+  assert.equal(perform(state, page(['a', 'b'], 'P2')).cursor, undefined)
+  assert.equal(perform(state, page(['c', 'd'], 'P3')).cursor, 'P2')
+  assert.equal(perform(state, page(['e'], 'P4')).cursor, 'P3')
+  assert.equal(p.feedback.length, 5)
+  assert.equal(reserve(state, now, services), null)
+  const at = now + 5 * minute
+  perform(state, {metrics: {comments: 9}}, '', at)
+  assert.equal(perform(state, page(['a', 'b'], 'P2'), '', at).cursor, undefined)
+  assert.equal(reserve(state, at, services), null)
+  assert.equal(c.calls, 6)
+  // A page that fails for good ends the round and does not stop the task.
+  const later = now + 10 * minute
+  perform(state, {metrics: {comments: 9}}, '', later)
+  perform(state, page(['f'], 'old'), '', later)
+  perform(state, null, 'rejected', later)
+  assert.equal(nextDue(state, later, services), now + 15 * minute)
+  assert.equal(p.feedback.length, 6)
+})
+
+test('a keyword search lists new posts, adds only as many as allowed, and never repeats a dropped one', () => {
+  const state = workspace(), input = draft({features: ['discover'], searchWords: '新品，Demo 7', searchAdd: 1, searchHours: 1, maxCalls: 50})
+  input.posts = []
+  const c = configure(state, input, now)
+  const row = (n, title, publishedAt) => ({url: 'https://x.com/i/status/' + n, account: '@someone', title, publishedAt})
+  const job = perform(state, {found: [row(21, '新品真不错'), row(22, '新品第二篇'), row(23, '新品太旧', '2029-12-01T00:00:00Z')]})
+  assert.deepEqual([job.task, job.word, job.since], ['search', '新品', '2029-12-25'])
+  assert.deepEqual(c.posts.map(p => [p.url, p.kind]), [['https://x.com/i/status/21', 'unknown']])
+  assert.deepEqual(c.found.map(x => x.url), ['https://x.com/i/status/22'])
+  assert.equal(perform(state, {metrics: {likes: 1}}).url, 'https://x.com/i/status/21')
+  assert.equal(perform(state, {found: [row(22, 'demo 7 又一次'), row(24, 'demo 7')]}).word, 'Demo 7')
+  assert.equal(c.found.length, 2)
+  adopt(state, c.id, c.found[0].id, true, now)
+  adopt(state, c.id, c.found[0].id, false, now)
+  assert.throws(() => adopt(state, c.id, c.found[0].id, true, now), /invalid_state/)
+  assert.equal(c.posts.length, 2)
+  // A new post is checked right away, and the next search is an hour later.
+  assert.equal(perform(state, {metrics: {likes: 1}}).url, 'https://x.com/i/status/22')
+  assert.equal(reserve(state, now, services), null)
+  const at = now + hour
+  let search
+  while (!search) { const t = reserve(state, at, services); if (t.job.task === 'search') search = t; else settle(state, t, null, 'no_data', at) }
+  settle(state, search, {found: [row(24, '新品')]}, '', at)
+  assert.equal(c.found.filter(x => !x.dropped).length, 0)
+  const again = configure(state, structuredClone(c), at)
+  assert.equal(again.found.length, 1)
+  assert.equal(again.searchAdded, 1)
+  assert.throws(() => configure(workspace(), {...draft({features: ['discover']}), posts: []}, now), /invalid_plan/)
+  assert.throws(() => configure(workspace(), draft({features: ['discover'], searchWords: 'a,b,c,d,e,f'}), now), /invalid_plan/)
+})
+
+test('large accounts are recorded once, survive edits, and a refused extra does not stop the numbers', () => {
+  const {state, c, p} = plan({features: ['mentions', 'comments'], commentPages: 3, maxCalls: 60})
+  const big = (id, account, kind, text) => ({id, account, followers: 300000, kind, text, at: '2030-01-01T00:00:00.000Z'})
+  perform(state, {metrics: {likes: 1}})
+  perform(state, {comments: [{id: '5', text: '好用'}], mentions: [big('5', '@Big_One', '评论', '很好用')]})
+  assert.equal(perform(state, {ids: ['8', '7'], mentions: [big('8', '@big_two', '转发', '')], next: 'N2'}).task, 'retweets')
+  assert.equal(perform(state, {ids: ['6'], mentions: [big('6', '@BIG_two', '转发', '')]}).cursor, 'N2')
+  assert.equal(perform(state, {ids: ['30'], mentions: [big('30', '@big_three', '引用', '太贵，失望')]}).task, 'quotes')
+  assert.deepEqual(p.mentions.map(m => [m.account, m.kind, m.tone]), [['@Big_One', '评论', '正向'], ['@big_two', '转发', '中性'], ['@big_three', '引用', '负向']])
+  const at = now + 5 * minute
+  const again = configure(state, structuredClone(c), at)
+  assert.equal(again.posts[0].mentions.length, 3)
+  perform(state, {metrics: {likes: 2}}, '', at)
+  perform(state, null, 'no_data', at)
+  perform(state, {ids: ['9', '8'], mentions: [], next: 'N2'}, '', at)
+  perform(state, null, 'denied', at)
+  assert.equal(again.state, 'active')
+  assert.equal(nextDue(state, at, services), at + 5 * minute)
+})
+
+test('XPOZ quotes get their wording from a second list, asked for only when needed', () => {
+  const {state, p} = plan({xProvider: 'xpoz', features: ['mentions'], maxCalls: 60})
+  perform(state, {metrics: {likes: 1}})
+  perform(state, {ids: [], mentions: []})
+  assert.equal(perform(state, {ids: ['4'], mentions: [{id: '4', account: '@Large', followers: 200000, kind: '引用', text: ''}]}).task, 'quoters')
+  const job = perform(state, {ids: ['44'], mentions: [{id: '44', account: '@Large', kind: '引用', text: '推荐大家试试', at: '2030-01-01T00:00:00Z'}]})
+  assert.deepEqual([job.task, job.accounts], ['quotes', ['large']])
+  assert.deepEqual(p.mentions.map(m => [m.text, m.tone, m.followers]), [['推荐大家试试', '正向', 200000]])
+  assert.equal(reserve(state, now, services), null)
 })

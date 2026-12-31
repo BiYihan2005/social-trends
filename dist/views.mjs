@@ -113,7 +113,7 @@ export function discussion(c,s){
   }).join(''),badge(pending+' 条待回应','warm'))}${box('讨论主题',`<div class="tags">${[...topics].sort((a,b)=>b[1]-a[1]).map(([k,n])=>small('topic:'+k,k+' · '+n,'',s.topic===k?'tinted':'')).join('')||'暂无评论原文'}</div>`+hint('系统按关键词归类，一条评论可有多个主题。反话和否定句容易分错，请点「复核」确认。'),small('topic:全部','全部主题'))}</div>`+
     box('用户反馈 · '+(s.interest||'')+' '+content.length,`<div class="sectionline">${choose(['全部','待回应','正向','中性','负向'].map(t=>['tone:'+t,t]),'tone:'+s.tone)}${s.focus?small('unfocus','取消单帖筛选','close'):''}</div>`+
     (content.map(f=>`<article class="feedback"><div><div class="meta">${badge(f.tone,f.tone==='负向'?'warm':f.tone==='正向'?'good':'')} ${h(f.topics.join(' · '))} · ${human(f.t)} · ${f.reviewed?'已复核':'按关键词判断'}</div>
-      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已处理':'标记已处理',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。平台显示的评论总数可能多于能看到的原文条数。')),`<div class="actions flow">${small('aihelp','用 AI 整理评论')}${small('comments','导出全部评论','download')}</div>`)
+      <p>${h(f.text)}</p>${postLink(f.p)}</div><div class="actions">${small('review:'+f.id,'复核','edit')}${f.flag?small('done:'+f.id,f.done?'已搞定':'搞定',f.done?'check':'',f.done?'':'tinted'):''}</div></article>`).join('')||empty('没有符合条件的评论原文。平台显示的评论总数可能多于能看到的原文条数。')),`<div class="actions flow">${small('aihelp','用 AI 整理评论')}${small('comments','导出全部评论','download')}</div>`)
 }
 export function effects(c,s){
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform),current=cohort(c,ps)

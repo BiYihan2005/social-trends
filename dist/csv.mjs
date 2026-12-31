@@ -12,7 +12,7 @@ const chinese = new Map(Object.entries({
   '投流费':'boost','留言原文':'comment','发布时间（北京时间）':'publishedAt','粉丝数':'followers'
 }))
 export const sheet=[...chinese.keys()].join(',')+'\r\n'
-function inBeijing(cell){
+export function inBeijing(cell){
   const m=cell.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/)
   if(!m)return cell
   const pad=v=>v.padStart(2,'0')
@@ -160,7 +160,7 @@ function* records(text) {
   }
 }
 
-function instant(value) {
+export function instant(value) {
   const match = value.match(/^(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/)
   const error = '请核对日期和时区。中文时间列按北京时间填，如 2026-05-01 14:30。英文时间列需带时区，如 2026-05-01T14:30:00+08:00。'
   check(match && +match[1] >= 1000 && +match[2] > 0 && +match[2] <= 12 && +match[3] > 0 &&

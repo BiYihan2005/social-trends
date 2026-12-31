@@ -1,5 +1,5 @@
 import {btn,small,hint,field,pick,esc as h} from './ui.mjs'
-import {status,plan} from './core.mjs'
+import {status,plan,words,discovers} from './core.mjs'
 import {aiServices,isAI} from './models.mjs'
 
 // Only the team Worker injects this marker. The public preview has connect-src 'none'.
@@ -9,7 +9,7 @@ const blank=()=>({ready:false,providers:[],rev:null,tag:null,sessionTag:'',offli
 export const account=blank()
 export const roleNames={viewer:'只看',editor:'编辑',admin:'管理员'}
 // Buttons a view-only member cannot use. The backend refuses them as well.
-export const editing=['add','editpost','config','pause','end','rules','note','done','review','cloudStart','aihelp','share','create','mention','mentionoff','check']
+export const editing=['add','editpost','config','pause','end','rules','note','done','review','cloudStart','aihelp','share','create','mention','mentionoff','mentiontone','check','adopt','drop','conversion','conversionoff','intake']
 export const readOnly=()=>hosted&&account.ready&&account.role==='viewer'
 const vendorNames={tikhub:'TikHub',twittrapi:'TwittrAPI',xpoz:'XPOZ'}
 const nameOf=k=>isAI(k)?aiServices[k].name:vendorNames[k]
@@ -22,13 +22,18 @@ const codes={signin:'邮箱或密码不对，或者登录已经过期，请重�
   role:'你的账号没有这个权限。需要的话，请管理员修改你的权限。',locked:'密码输错的次数太多，请过 15 分钟再试。',gone:'找不到这个活动。可能已经改成只有创建人可见了。',
   invite:'这个链接已经用过或者过期了，请管理员重新发一个。',allow:'请填写完整的邮箱，或者用 @ 开头的公司邮箱后缀，比如 @company.com。',mismatch:'这个邀请限定了邮箱，请换成管理员指定的邮箱。',
   taken:'没能创建账号，这个邮箱可能已经注册过了。可以直接登录，或者请管理员发一个重设密码的链接。',password:'密码要 12 位以上，最长 72 个字母或数字。也不要用太常见的密码。',current:'原来的密码不对。',
-  name:'请填写名字，最多 30 个字。',email:'请检查邮箱格式。',seats:'最多 20 个人，还没用的邀请也算在内。请先停用成员或者作废邀请。',self:'不能修改自己的权限，请另一位管理员来改。',owner:'只有创建人能修改谁能看到。',cap_value:'请填 1 到 1000000 之间的整数。',
+  name:'请填写名字，最多 30 个字。',email:'请检查邮箱格式。',seats:'最多 20 个人，还没用的邀请也算在内。请先停用成员或者作废邀请。',self:'不能修改自己的权限，请另一位管理员来改。',owner:'只有创建人能修改谁能看到。',mention:'没能登记。请检查账号、粉丝数、时间和原话，也可能这条已经登记过了。',counts:'请检查转化数据。数量填 0 或正整数，时间不能晚于现在，最多保留 5,000 条。',
+  cap_value:'请填 1 到 1000000 之间的整数。',
   failed:'暂时无法确认操作是否成功。请先点「同步」查看结果，避免重复扣费。'}
 const issues={team_cap:'团队这个月的查询次数用完了，请管理员调高上限',capacity:'工作区已满，采集已暂停。请导出数据并联系管理员',denied:'服务商拒绝了查询，请管理员核对密钥和套餐权限',rate_limit:'请求过于频繁，等待重试',missing_credential:'密钥不可用，请管理员检查「密钥设置」',no_data:'服务商暂未提供有效数据',not_found:'帖子不可见，请确认原帖仍公开',
   transport:'连接超时',rejected:'服务商拒绝了本次查询',unavailable:'服务暂不可用',invalid_payload:'无法读取服务商返回的数据',outside_window:'已超过跟踪时段',exhausted:'请求次数已用完，可在「编辑主题」里提高上限',bad_id:'请检查原帖链接'}
 const local=t=>t?new Date(t).toLocaleString('zh-CN',{hour12:false}):'—'
-const services=c=>[...new Set(c.posts.map(p=>p.platform==='X'?c.xProvider:'tikhub'))]
-const counted=c=>c.posts.length*(1+Number(c.features.includes('comments')))+
+const services=c=>[...new Set([...c.posts.map(p=>p.platform),...discovers(c)?c.platforms:[]].map(k=>k==='X'?c.xProvider:'tikhub'))]
+// The most requests one post can take in one round, with every page read.
+const perPost=(c,platform)=>1+(c.commentPages??1)*(Number(c.features.includes('comments'))+
+  (platform==='X'&&c.features.includes('mentions')?c.xProvider==='xpoz'?3:2:0))
+const searches=c=>discovers(c)?words(c).length*c.platforms.length:0
+const counted=c=>c.posts.reduce((n,p)=>n+perPost(c,p.platform),0)+
   c.posts.filter(p=>p.platform==='小红书'&&c.features.includes('readings')).length+
   new Set(c.posts.filter(p=>p.kind==='official'&&p.platform!=='公众号'&&c.features.includes('followers'))
     .map(p=>p.platform+'|'+(p.userId||p.account).replace(/^@/,'').toLowerCase())).size
@@ -42,25 +47,25 @@ export const cloudBar=()=>`<aside class="cloudbar"><div><b>${hosted?account.read
 export const visibility=c=>c.cloud?(c.cloud.shared?'团队可见':'只有我可见')+(c.cloud.mine===false?' · '+c.cloud.by+' 创建':''):''
 export function cloudStatus(c){
   if(!collection(c))return ''
-  const info=c.cloud,n=c.posts.length
+  const info=c.cloud,n=c.posts.length,search=discovers(c)
   const keys=missing(c),running=info&&status(c)!=='ended'
   const title=info?'云端已用 '+c.calls+' / '+c.maxCalls+' 次 · '+(status(c)==='ended'?'已结束':c.state==='paused'?'已暂停':info.nextAt?'按计划监测':'暂无待采任务'):
-    n?'已登记 '+n+' 篇 · 每轮最多 '+counted(c)+' 次请求':'添加要跟踪的帖子'
+    n?'已登记 '+n+' 篇 · 每轮最多 '+counted(c)+' 次请求':search?'按关键词找新帖 · 每次 '+searches(c)+' 次请求':'添加要跟踪的帖子'
   const action=!account.ready?small('cloud','登录','vault','primary'):
-    !n?small('add','添加第一篇帖子','add','primary'):!info&&!keys.length?small('cloudStart','开始采集','play','primary'):
+    !n&&!search?small('add','添加第一篇帖子','add','primary'):!info&&!keys.length?small('cloudStart','开始采集','play','primary'):
       running&&c.state==='active'?small('pause','暂停活动','pause'):running&&c.calls<c.maxCalls&&!keys.length?small('pause','恢复活动','play','primary'):''
   const details=info?'上次采集成功 '+local(info.lastAt)+' · 下次预计采集 '+local(info.nextAt)+'（本地时间）'+
     (info.error?' · '+(issues[info.error]||'部分任务没有更新'):''):
-    n?'点「开始采集」前不会扣费。首次建议把请求上限设为 1。':'先粘贴一篇原帖链接。启动采集后，网页会自动更新所选指标。投放费用需自行填写。'
+    n||search?'点「开始采集」前不会扣费。首次建议把请求上限设为 1。':'先粘贴一篇原帖链接。启动采集后，网页会自动更新所选指标。投放费用需自行填写。'
   return `<section class="routehelp"><b>${h(title)}</b>${hint(details)}
   ${keys.length&&account.ready?hint('还缺少 '+keys.map(k=>vendorNames[k]).join('、')+' 的密钥'+(account.role==='admin'?'，点「密钥设置」添加。':'，请管理员添加。')):''}
   ${account.offline?hint('网页同步中断，后台可能仍在采集。请检查网络后点同步。'):''}
   <div class="actions flow">${action}${account.role==='admin'&&keys.length?small('tkeys','密钥设置','source','primary'):''}
-  ${n&&status(c)!=='ended'?small('config','编辑主题','settings'):''}${info?.mine?small('share',info.shared?'改成只有我可见':'共享给团队'):''}</div></section>`
+  ${(n||search)&&status(c)!=='ended'?small('config','编辑主题','settings'):''}${info?.mine?small('share',info.shared?'改成只有我可见':'共享给团队'):''}</div></section>`
 }
 export function toPlan(c){
-  const {log,cloud,shared,followerSamples,posts,calls,...fields}=c
-  return {...fields,posts:posts.map(({feedback,samples,error,failures,retryAt,...post})=>post)}
+  const {log,cloud,shared,followerSamples,posts,calls,found,searchAdded,checked,conversion,intake,...fields}=c
+  return {...fields,posts:posts.map(({feedback,samples,mentions,error,failures,retryAt,...post})=>post)}
 }
 export function cloudClient({show,notify,fail,apply,reset,current,busy,openSetup}){
   let pending=false,version=0,initial=true
@@ -238,12 +243,13 @@ export function cloudClient({show,notify,fail,apply,reset,current,busy,openSetup
   function start(c,resume=false){
     if(!hosted||!account.ready)return menu()
     if(missing(c).length)throw new Error('还缺少密钥。请管理员到「团队 → 密钥设置」里添加 '+missing(c).map(k=>vendorNames[k]).join('、')+'，再来更新活动。')
-    plan({...c,state:'active'})
+    if(c.posts.length||!discovers(c))plan({...c,state:'active'})
     if(c.calls>=c.maxCalls)throw new Error('请在「编辑主题」里提高请求上限。新上限要大于已用次数。')
     const names=services(c).map(k=>vendorNames[k]).join('、')
     show('确认采集范围',`<p><b>${h(c.name)}</b> · ${c.posts.length} 篇</p>
-      <p>用团队的 ${names} 账号，每 ${c.intervalMinutes} 分钟检查一轮。每轮最多 ${counted(c)} 次请求，整个活动还可请求 ${c.maxCalls-c.calls} 次。</p>
+      <p>用团队的 ${names} 账号，每 ${c.intervalMinutes} 分钟检查一轮。${c.posts.length?'每轮最多 '+counted(c)+' 次请求':'现在还没有帖子，先只找新帖'}${discovers(c)?'。每 '+c.searchHours+' 小时按「'+h(words(c).join('、'))+'」找一次新帖，每次 '+searches(c)+' 次请求':''}。整个活动还可请求 ${c.maxCalls-c.calls} 次。</p>
       ${hint('截止 '+local(c.end)+'，每帖最多跟踪 '+c.windowHours+' 小时。费用以服务商账单为准，查询失败或没有数据也可能收费。')}
+      ${discovers(c)&&c.searchAdd?hint('最多自动加入 '+c.searchAdd+' 篇新帖。每多一篇，每轮最多增加 '+Math.max(...c.platforms.map(k=>perPost(c,k)+Number(k==='小红书'&&c.features.includes('readings'))))+' 次请求。'):''}
       ${account.usage.cap==null?'':hint('团队这个月已经查了 '+account.usage.used+' 次，上限是 '+account.usage.cap+' 次。')}
       ${hint((c.cloud?c.cloud.shared:c.shared)?'这个活动全团队都能看到。':'这个活动现在只有'+(c.cloud?.mine===false?'创建人':'你自己')+'能看到。')}
       ${hint('活动资料、费用和结果会存进团队的数据库。关掉网页也会继续查，想停下来请点「暂停活动」。')}
@@ -252,6 +258,27 @@ export function cloudClient({show,notify,fail,apply,reset,current,busy,openSetup
         await call(resume?'resume':'start',{...c.cloud?ref(c):{shared:c.shared===true},...resume?{}:{campaign:toPlan(c)},consent:true})
         return '已启动。系统会按计划时间依次采集，网页会自动更新。'
       })
+  }
+  // The product's own backend sends its hourly numbers with this token.
+  function intake(c){
+    const address=location.origin+'/_st/in'
+    ask({title:'转化数据自动接入',body:`<p>${c.intake?'这个活动已经开启自动接入。':'开启以后会得到一个地址和一个专用口令，交给负责产品后台的同事。后台每小时把新增数量发过来，图表会自动更新。'}</p>
+      <p>口令只能往「${h(c.name)}」里写转化数据，看不到任何内容。</p>${c.intake?hint('重新生成以后，原来的口令马上失效。想停用，选下面的「关闭」。')+pick('要做什么','on',{yes:'重新生成口令',no:'关闭自动接入'},'yes'):'<input type="hidden" name="on" value="yes">'}`,
+      action:c.intake?'确认':'开启'},async fd=>{
+      const on=fd.get('on')==='yes'
+      const {intake:token}=await call('intake',{...ref(c),on})
+      if(!on)return '已关闭，原来的口令不能用了。已有的数据还在。'
+      show('地址和口令',`<label class="field">地址<input readonly value="${h(address)}"></label>
+        <label class="field">专用口令<input readonly data-copy value="${h(token)}"></label>
+        <div class="actions flow">${btn('copytext','复制口令','','primary')}${small('prompts:intake','让 AI 帮忙接入')}</div>
+        ${hint('口令只在这里显示一次。请直接发给负责的同事，不要发到群里，也不要写进网页代码。')}
+        <p>发送的内容像下面这样。时间是这个时段开始的时刻，按北京时间写。同一个时段再发一次，会用新数字覆盖。</p>
+        <pre>POST ${h(address)}
+Authorization: Bearer 专用口令
+Content-Type: application/json
+
+{"name":"API 申请量","time":"2026-12-31 10:00","n":12}</pre>`,'',null,true)
+    })
   }
   async function analyze(c){
     const ready=Object.keys(aiServices).filter(k=>account.providers.includes(k))
@@ -298,6 +325,7 @@ export function cloudClient({show,notify,fail,apply,reset,current,busy,openSetup
       show(open?'改成只有我可见':'共享给团队',hint(open?'改了以后，其他同事就看不到这个活动了。已经下载过的报告收不回来。':'共享以后，团队里每个人都能看到这个活动的数据、费用和复盘。有「编辑」权限的同事还能修改、暂停和继续采集。'),open?'确认修改':'确认共享',
         ()=>call('share',{...ref(c),shared:!open}).then(()=>open?'已改成只有你自己可见':'已共享给团队'))
     }
+    else if(c.cloud&&a==='intake')intake(c)
     else if(a==='key'||a==='remove')key(id,a==='remove')
     else if(a==='signout')show('退出登录',hint('云端采集继续运行。本页的草稿、导入表和示例修改会清除，请先导出需要的内容。'),'确认退出',()=>call('logout'))
     else if(a==='sync')run('sync',{}).then(result=>{if(result)notify('已同步最新数据')})

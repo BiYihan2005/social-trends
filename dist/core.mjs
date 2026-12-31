@@ -64,6 +64,20 @@ export function register(c,data,registered=clock(c)){
   c.posts.push(p)
   return p
 }
+// Search words for a cloud campaign, at most five.
+export const words=c=>[...new Set((c.searchWords||'').split(/[,，、;；\n]/).map(w=>w.trim()).filter(Boolean))]
+export const safeLink=url=>/^https:\/\/(?:x\.com|www\.xiaohongshu\.com|mp\.weixin\.qq\.com)\//.test(url)
+export const discovers=c=>!!c.features?.includes('discover')&&words(c).length>0
+// Business counts by period. Sending the same period again replaces its number.
+export function mergeCounts(c,name,rows){
+  valid(name&&name.length<=40,'请填写数据名称，不超过 40 个字。')
+  const known=new Map((c.conversion?.points??[]).map(x=>[x.t,x.n]))
+  let added=0,changed=0
+  for(const {t,n} of rows){if(!known.has(t))added++;else if(known.get(t)!==n)changed++;known.set(t,n)}
+  valid(known.size<=5000,'最多保留 5,000 条，请改用按天的数据。')
+  c.conversion={name,points:[...known].map(([t,n])=>({t,n})).sort((a,b)=>a.t-b.t)}
+  return '新增 '+added+' 条，更新 '+changed+' 条'
+}
 export function label(p){return p.title||p.account||p.url}
 export function windowStart(c,p){return Math.max(c.start,p.published??p.registered,p.registered)}
 export const windowEnd=(c,p)=>Math.min(c.end,(p.published??p.registered)+(c.windowHours??48)*3600000)
@@ -204,7 +218,8 @@ export function plan(c){
   valid(c.posts.length<=1000&&c.posts.every(p=>windowStart(c,p)<c.end),'每份计划最多登记 1000 篇帖子。请确认所有帖子都在监测结束前发布并登记。')
   const legacy=c.platforms.length===1&&c.platforms[0]==='Mastodon'
   valid(legacy||c.platforms.every(k=>['小红书','公众号','X'].includes(k)),'请为 Mastodon 单独创建活动，其他平台另建采集计划。')
-  const features=[...new Set(c.features||[])]
+  // The desktop helper only knows these three.
+  const features=[...new Set(c.features||[])].filter(k=>!['mentions','discover'].includes(k))
   const xProvider=c.xProvider||'twittrapi'
   valid(['twittrapi','xpoz'].includes(xProvider)&&features.every(k=>['comments','readings','followers'].includes(k)),'请核对 X 的服务商和勾选的采集项目。')
   const posts=c.posts.map(p=>{

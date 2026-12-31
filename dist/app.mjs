@@ -4,14 +4,14 @@ import {prompts} from './prompts.mjs'
 import {renderMonitor,bindPlots,bj} from './monitor.mjs'
 import {facts} from './channels.mjs'
 import {money,windowEnd} from './core.mjs'
-import {campaign,change,validate,importRows,plan,event,status,label,valid,csvExport} from './core.mjs'
+import {campaign,change,discovers,validate,importRows,plan,event,register,status,label,valid,csvExport} from './core.mjs'
 import {makeDemo,tick} from './mock.mjs'
 import {report,commentCSV} from './report.mjs'
 import {template,parse,looksSensitive,sheet,parseCounts,countSheet} from './csv.mjs'
 import {btn,small,actionIcon,esc as h,hint,field,pick,area,bindCharts} from './ui.mjs'
 import {postDetails,flags,stateBadge,available} from './views.mjs'
 import {configFields,readCampaign,fieldsPost,readPost,ruleFields,adapters,help} from './forms.mjs'
-import {mentionFields,addMention} from './alerts.mjs'
+import {mentionFields,addMention,toneField} from './alerts.mjs'
 import {conversionFields,mergeCounts} from './conversion.mjs'
 import * as vault from './vault.mjs'
 import {settle} from './motion.mjs'
@@ -154,7 +154,7 @@ function edit(create,initial){
     if(next.cloud)return portal.start(next)
     if(create){campaigns.push(next);c=next;dirty=true;resetView()}
     else{update(next);if(!c.platforms.includes(s.platform))resetView()}
-    if(hosted&&next.source==='api')return '活动还是草稿。添加帖子后，点「开始采集」并确认。'
+    if(hosted&&next.source==='api')return discovers(next)&&!next.posts.length?'活动还是草稿。点「开始采集」并确认后，才会开始找新帖。':'活动还是草稿。添加帖子后，点「开始采集」并确认。'
     if(hosted)return '这类活动只留在当前页面。刷新、关闭或退出前请先导出。'
     return create?'活动已创建。关页或刷新前，请点右上角的小锁加密保存。':'设置已更新。关页前请记得加密保存。'
   },true)
@@ -181,8 +181,11 @@ function edit(create,initial){
     const red=platforms.includes('小红书'),x=platforms.includes('X')
     dialog.querySelector('#xPick').hidden=!x
     dialog.querySelector('#cnPick').hidden=!(red||platforms.includes('公众号'))
+    const on=k=>!!apiFields.querySelector('[name=features][value='+k+']')?.checked
+    const search=dialog.querySelector('#searchPick'),pages=dialog.querySelector('#pagePick')
+    if(search){search.hidden=!on('discover');pages.hidden=!on('comments')&&!(x&&on('mentions'))}
     apiFields.querySelectorAll('input,select').forEach(el=>{
-      const available=el.value==='readings'?red:el.value==='followers'?x||red:true
+      const available=el.name!=='features'||(el.value==='readings'?red:el.value==='followers'?x||red:el.value==='mentions'?x:true)
       if(el.name==='features')el.parentElement.hidden=!available
       el.disabled=!api||!available
     })
@@ -194,7 +197,7 @@ function edit(create,initial){
     cap.disabled=api;cap.parentElement.hidden=api
   }
   if(select)select.onchange=changeSource
-  dialog.querySelectorAll('[name=apiPlatform]').forEach(el=>el.onchange=changeSource)
+  dialog.querySelectorAll('[name=apiPlatform],[name=features]').forEach(el=>el.onchange=changeSource)
   changeSource()
 }
 function editPost(id,quick){
@@ -320,23 +323,44 @@ function processAction(action){
       valid(file.size<=2097152,'文件不能超过 2 MiB。')
       const rows=parseCounts(await file.text())
       valid(c===target,'已切换活动。请回到原来的活动，再选一次文件。')
+      if(c.cloud)return portal.review(c,{field:'conversion',name:fd.get('name').trim(),rows}).then(()=>{s.page='conversions';redraw();return '已导入 '+rows.length+' 条'})
       const message=mergeCounts(c,fd.get('name').trim(),rows)
       event(c,'导入转化数据',message);mark();s.page='conversions'
       return message
     })
     case 'conversionoff':return show('移除转化数据',hint('会删掉这个活动里的全部转化数据，帖子数据不受影响。'),'确认移除',()=>{
+      if(c.cloud)return portal.review(c,{field:'conversionoff'}).then(()=>{s.page='manage';redraw();return '已移除'})
       delete c.conversion;event(c,'移除转化数据');mark();s.page='manage'
     })
     case 'countsheet':return download('转化数据模板.csv','\ufeff'+countSheet)
     case 'mention':return show('登记大 V 动态',mentionFields(c),'保存',fd=>{
-      addMention(c,post,fd);event(c,'登记大 V 动态');mark();return '已登记'
+      const row=addMention(c,post,fd)
+      if(c.cloud)return portal.review(c,{field:'mention',post:post.id,...row}).then(()=>'已登记')
+      event(c,'登记大 V 动态');mark();return '已登记'
     })
     case 'mentionoff':{
+      if(c.cloud)return portal.review(c,{field:'mentionoff',id}).catch(showError)
       const owner=c.posts.find(p=>p.mentions?.some(m=>m.id===id))
       if(owner){owner.mentions=owner.mentions.filter(m=>m.id!==id);event(c,'删除大 V 动态');mark()}
       break
     }
-    case 'check':c.checked={...c.checked,[id]:!c.checked?.[id]};mark();break
+    case 'mentiontone':{
+      const item=c.posts.flatMap(p=>p.mentions??[]).find(m=>m.id===id)
+      return show('改态度',`<p>${h(item.account)}：${h(item.text||'没有附加文字')}</p>`+toneField(item.tone),'保存',fd=>{
+        if(c.cloud)return portal.review(c,{field:'mentiontone',id,tone:fd.get('tone')}).then(()=>'已修改')
+        item.tone=fd.get('tone');mark();return '已修改'
+      })
+    }
+    case 'adopt':case 'drop':{
+      const keep=a==='adopt'
+      if(c.cloud)return portal.review(c,{field:'found',id,keep}).then(r=>{if(r)notify(keep?'已加入，马上开始查数据':'已忽略')}).catch(showError)
+      const item=c.found.find(x=>x.id===id)
+      if(keep){register(c,{...item,kind:'unknown'},c.now);event(c,'加入跟踪',item.title)}
+      c.found=c.found.filter(x=>x!==item);mark()
+      notify(keep?'已加入。点「模拟刷新」就会有数据。':'已忽略')
+      break
+    }
+    case 'check':if(c.cloud)return portal.review(c,{field:'check',id,on:!c.checked?.[id]}).catch(showError);c.checked={...c.checked,[id]:!c.checked?.[id]};mark();break
     case 'all':s.all=true;break
     case 'recap':s.page='recap';s.tab=0;s.focus=null;s.kind='all';s.mode='total';break
     case 'link':return show('模拟原帖',hint(post.url)+hint('这个链接只用来区分 demo 示例里的帖子，不会打开外部网站。'))

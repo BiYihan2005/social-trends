@@ -120,6 +120,9 @@ export function makeDemo(){
       register(c,{platform,url:`https://post.example/stream-${j}/${i}`,account,title,kind,cost:cost?cost-200*j:null,deal:cost?'联合首测':'',published,boost:!j&&i===0?750:null},published)
     }
   }
+  // What a keyword search would bring in. Shown on the page, not tracked yet.
+  c.found=[['X','@studio_kei','Lumen Notes 能不能导出成 Markdown？试了三天的感受',25],['小红书','小满的办公桌','会议笔记这样记，散会就能交差',22.5],['公众号','效率观察员','智能转写工具横评：六款产品，一场两小时的会',19]]
+    .map(([platform,account,title,at],i)=>({id:'demo-found-'+i,platform,url:'https://post.example/found/'+(i+1),account,title,published:start+at*hour,at:start+26*hour,word:['Lumen Notes','会议笔记','智能转写'][i]}))
   c.conversion={name:'API 申请量',simulated:true,points:[]}
   event(c,'创建示例','Demo Data · 合成活动',start)
   for(let i=0;i<79;i++){

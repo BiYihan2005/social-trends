@@ -1,11 +1,15 @@
 // Pure per-owner scheduler. Persist the reservation with CAS before any I/O.
 // Only the portal owns credentials. Never serialize a provider response here.
-import {campaign, event, feedback, kinds, register, validate, windowStart, windowEnd} from '../dist/core.mjs'
+import {campaign, discovers, event, feedback, kinds, register, validate, windowStart, windowEnd, words} from '../dist/core.mjs'
+import {foundMention} from '../dist/signals.mjs'
 import {looksSensitive} from '../dist/csv.mjs'
 
 const vendors = ['twittrapi', 'xpoz', 'tikhub']
 const platforms = ['X', '小红书', '公众号']
-const features = ['comments', 'readings', 'followers']
+const features = ['comments', 'readings', 'followers', 'mentions', 'discover']
+// Extras never stop the basic numbers when a plan does not include them.
+const extras = ['search', 'quotes', 'quoters', 'retweets']
+const maxPosts = 200
 const transient = ['rate_limit', 'transport', 'unavailable', 'invalid_payload']
 const errors = [...transient, 'bad_id', 'missing_credential', 'denied', 'not_found', 'rejected', 'no_data']
 const fields = {
@@ -49,19 +53,29 @@ function makeCampaign(input, old, now) {
   check(integer(input.maxCalls) && input.maxCalls <= 1_000_000 && input.maxCalls > (old?.calls || 0))
   check(integer(input.intervalMinutes) && input.intervalMinutes <= 525600)
   check(integer(input.windowHours) && input.windowHours >= 1 && input.windowHours <= 8760)
-  check(Array.isArray(input.posts) && input.posts.length > 0 && input.posts.length <= 1000)
+  check(Array.isArray(input.posts) && input.posts.length <= 1000 && (input.posts.length > 0 || discovers(input)))
+  const whole = (value, fallback, low, high) => {
+    value ??= fallback
+    check(integer(value) && value >= low && value <= high)
+    return value
+  }
   const c = campaign({
     id: input.id, source: 'api', now, name: text(input.name),
     platforms: [...input.platforms], features: [...input.features], xProvider: input.xProvider,
     launch: input.launch, finish: input.finish, start: input.start, end: input.end,
     intervalMinutes: input.intervalMinutes, windowHours: input.windowHours, maxCalls: input.maxCalls,
+    commentPages: whole(input.commentPages, 1, 1, 10), searchHours: whole(input.searchHours, 6, 1, 168),
+    searchAdd: whole(input.searchAdd, 0, 0, 100), searchAdded: old?.searchAdded ?? 0, found: old?.found ?? [],
+    checked: old?.checked ?? {}, ...old?.conversion ? {conversion: old.conversion} : {}, ...old?.intake ? {intake: true} : {},
     calls: old?.calls ?? 0, log: old?.log.slice() ?? [], followerSamples: old?.followerSamples ?? [],
     cloud: {lastAt: old?.cloud?.lastAt ?? null, lastAttemptAt: old?.cloud?.lastAttemptAt ?? null,
       error: '', nextAt: null}
   })
-  for (const key of ['brand', 'product', 'topic', 'brief', 'keywords', 'official', 'note']) {
+  for (const key of ['brand', 'product', 'topic', 'brief', 'keywords', 'searchWords', 'official', 'note']) {
     c[key] = text(input[key], key === 'note' ? 15000 : 4096)
   }
+  check(!c.features.includes('discover') || (words(c).length >= 1 && words(c).length <= 5 &&
+    words(c).every(w => w.length <= 50 && !w.includes('"'))))
   for (const platform of ['X', '小红书']) c.officials[platform] = text(input.officials?.[platform])
   c.budget = money(input.budget)
   c.extra = money(input.extra) ?? 0
@@ -124,6 +138,7 @@ function makeCampaign(input, old, now) {
       check(p.url === prior.url && p.platform === prior.platform)
       p.samples = prior.samples
       p.feedback = prior.feedback
+      if (prior.mentions) p.mentions = prior.mentions
       previous.delete(row.id)
     }
   }
@@ -148,16 +163,44 @@ function resources(c) {
     if (c.features.includes('readings') && p.platform === '小红书') add(p, 'readings')
     if (c.features.includes('comments')) add(p, 'comments')
     if (c.features.includes('followers') && p.kind === 'official' && p.platform !== '公众号') add(p, 'followers')
+    if (c.features.includes('mentions') && p.platform === 'X') {
+      add(p, 'retweets')
+      add(p, c.xProvider === 'xpoz' ? 'quoters' : 'quotes')
+      // XPOZ lists who quoted a post without the wording. Ask for it only when needed.
+      if (c.xProvider === 'xpoz' && wordless(p).length) add(p, 'quotes')
+    }
+  }
+  if (discovers(c)) for (const platform of c.platforms) for (const word of words(c)) {
+    const provider = platform === 'X' ? c.xProvider : 'tikhub'
+    const key = JSON.stringify([provider, platform, 'search', word])
+    groups.set(key, {key, provider, platform, task: 'search', word, posts: []})
   }
   return groups
 }
 
+const wordless = p => (p.mentions ?? []).filter(m => m.auto && m.kind === '引用' && !m.text && !m.hidden)
+const every = (c, group) => group.task === 'search' ? c.searchHours * 60 * minute : c.intervalMinutes * minute
+const fresh = now => ({due: now, failures: 0, error: '', ticket: null, attempted: null})
+const restart = slot => { slot.ticket = null; slot.cursor = null; slot.page = 1 }
+// Keep to the planned times. A late check does not push back the ones after it,
+// but two checks are never closer than half an interval.
+function planned(slot, now, step) {
+  const base = slot.next ?? slot.due ?? now
+  return base + Math.max(base > now ? 0 : 1, Math.ceil((now + step / 2 - base) / step)) * step
+}
+
+// A post inside its window. A search has no post, only the campaign's own dates.
 function livePost(c, group, now) {
+  if (group.task === 'search') return c.start <= now && now < c.end ? {url: ''} : undefined
   return group.posts.find(p => windowStart(c, p) <= now && now < windowEnd(c, p))
 }
 
 function dueFor(c, group, slot, gate, now) {
   if (slot.due == null) return null
+  if (group.task === 'search') {
+    const due = Math.max(now, gate, slot.due, c.start)
+    return due < c.end ? due : null
+  }
   let earliest = Infinity
   for (const post of group.posts) {
     const due = Math.max(now, gate, slot.due, windowStart(c, post))
@@ -183,7 +226,8 @@ function scan(state, now, providers = vendors) {
     let error = '', first = Infinity
     const exhausted = c.calls >= c.maxCalls
     for (const group of resources(c).values()) {
-      const slot = plan.slots[group.key]
+      // Posts found by a search join after the plan was made.
+      const slot = plan.slots[group.key] ??= fresh(now)
       const available = providers.includes(group.provider)
       const gate = state.gates?.[group.provider] || 0
       const due = dueFor(c, group, slot, gate, now)
@@ -203,27 +247,47 @@ function scan(state, now, providers = vendors) {
 }
 
 export function configure(state, c, now) {
-  let fresh
+  let next
   check(object(state) && Array.isArray(state.campaigns) && object(c) && timestamp(now))
   const index = state.campaigns.findIndex(item => item.id === c.id)
   const old = state.campaigns[index]
-  try { fresh = makeCampaign(c, old, now) }
+  try { next = makeCampaign(c, old, now) }
   catch (error) { throw new Error(error.message === 'invalid_state' ? 'invalid_state' : 'invalid_plan') }
   state.jobs ??= {}
-  const prior = state.jobs[fresh.id]
+  const prior = state.jobs[next.id]
   // Disabled features keep their schedule: toggling a checkbox cannot restart
   // a paid operation or erase a rate-limit wait.
   const slots = prior?.slots ?? {}
-  for (const slot of Object.values(slots)) slot.ticket = null
-  for (const {key} of resources(fresh).values()) {
-    if (slots[key]?.due == null) slots[key] = {due: now, failures: 0, error: '', ticket: null, attempted: null}
+  for (const slot of Object.values(slots)) restart(slot)
+  for (const {key} of resources(next).values()) {
+    if (slots[key]?.due == null) slots[key] = fresh(now)
   }
-  state.jobs[fresh.id] = {revision: (prior?.revision ?? 0) + 1, slots}
-  if (old) state.campaigns[index] = fresh
-  else state.campaigns.push(fresh)
-  event(fresh, old ? '更新云端监测' : '启动云端监测', '', now)
+  state.jobs[next.id] = {revision: (prior?.revision ?? 0) + 1, slots}
+  if (old) state.campaigns[index] = next
+  else state.campaigns.push(next)
+  event(next, old ? '更新云端监测' : '启动云端监测', '', now)
   scan(state, now)
-  return fresh
+  return next
+}
+
+// Start tracking a post from the search list, or put it away.
+function track(c, item, now) {
+  check(c.posts.length < maxPosts, 'limit')
+  const p = register(c, {platform: item.platform, url: item.url, account: item.account, title: item.title.slice(0, 200),
+    published: item.published ?? null, kind: 'unknown'}, now)
+  c.found = c.found.filter(x => x !== item)
+  return p
+}
+export function adopt(state, id, itemId, keep, now) {
+  const c = state.campaigns.find(item => item.id === id)
+  const item = c?.found?.find(x => x.id === itemId && !x.dropped)
+  check(c && c.state !== 'ended' && now < c.end && item, 'invalid_state')
+  if (keep) {
+    const p = track(c, item, now)
+    event(c, '加入跟踪', p.title || p.url, now)
+  } else item.dropped = true
+  scan(state, now)
+  return c
 }
 
 export function control(state, id, action, now) {
@@ -236,10 +300,10 @@ export function control(state, id, action, now) {
   if (now >= c.end) action = 'end'
   c.state = resume ? 'active' : action === 'pause' ? 'paused' : 'ended'
   plan.revision++
-  for (const slot of Object.values(plan.slots)) slot.ticket = null
+  for (const slot of Object.values(plan.slots)) restart(slot)
   if (resume) {
     for (const slot of Object.values(plan.slots)) {
-      if (slot.due == null) Object.assign(slot, {due: now, failures: 0, error: '', ticket: null})
+      if (slot.due == null) Object.assign(slot, fresh(now), {next: null})
     }
   }
   event(c, action === 'end' ? '结束云端监测' : resume ? '恢复云端监测' : '暂停云端监测', '', now)
@@ -257,19 +321,30 @@ export function reserve(state, now, providers = []) {
   ready.sort((a,b) => a.slot.due - b.slot.due ||
     Number(b.group.task === 'stats') - Number(a.group.task === 'stats'))
   if (!ready.length) return null
-  const {group, c} = ready[0]
+  const {group, c, slot: lead} = ready[0]
   const p = livePost(c, group, now)
   const fan = group.task === 'followers'
   const job = {provider: group.provider, platform: group.platform, task: group.task,
     url: p.url, account: fan ? p.account : '', userId: fan ? p.userId : ''}
+  if (lead.cursor) job.cursor = lead.cursor
+  if (group.task === 'search') {
+    job.word = group.word
+    job.since = new Date(now - 7 * 24 * 60 * minute).toISOString().slice(0, 10)
+  }
+  if (group.task === 'quotes' && group.provider === 'xpoz') {
+    job.accounts = [...new Set(ready.filter(r => r.group.key === group.key).flatMap(r => r.group.posts.flatMap(wordless))
+      .map(m => m.account.slice(1).toLowerCase()))]
+  }
   const id = crypto.randomUUID()
   const targets = []
   for (const {group: recipient, plan, c, slot} of ready) {
-    if (recipient.key !== group.key) continue
+    if (recipient.key !== group.key || (slot.cursor ?? '') !== (lead.cursor ?? '')) continue
     targets.push({id: c.id, key: group.key, revision: plan.revision})
     slot.ticket = id
     slot.attempted = now
-    slot.due = now + c.intervalMinutes * minute
+    if (!slot.cursor) slot.next = planned(slot, now, every(c, group))
+    // Until the answer is saved, this also keeps a lost request from repeating.
+    slot.due = Math.max(slot.next, now + 3 * minute)
     c.cloud.lastAttemptAt = now
     c.calls++
   }
@@ -289,6 +364,21 @@ function unpack(group, result, now) {
       check(content)
       return {id: text(item.id, 128, 'commentId'), text: content}
     })
+  }
+  if (task === 'search') {
+    check(Array.isArray(result.found) && result.found.length <= 50)
+    return result.found.flatMap(item => {
+      // Skip one odd row, such as a title that contains a link with a token.
+      try {
+        return [{url: text(item.url, 2048, 'url'), account: text(item.account, 160), title: text(item.title, 300),
+          published: item.publishedAt == null ? null : Date.parse(item.publishedAt)}]
+          .filter(x => x.published == null || timestamp(x.published) && x.published <= now)
+      } catch { return [] }
+    })
+  }
+  if (extras.includes(task)) {
+    check(Array.isArray(result.mentions) && Array.isArray(result.ids) && result.ids.length <= 200)
+    return {mentions: result.mentions}
   }
   const allowed = task === 'followers' ? ['followers'] : task === 'readings' ? ['reads'] :
     platform === 'X' ? [...fields.X, provider === 'xpoz' ? 'impressions' : 'views'] : fields[platform]
@@ -312,14 +402,74 @@ function unpack(group, result, now) {
   return {metrics, account: text(result.account, 160), title: text(result.title), published}
 }
 
-function apply(c, group, p, result, now) {
+function keepMentions(p, list = [], now) {
+  let added = 0
+  for (const row of list) {
+    try {
+      check(/^@[A-Za-z0-9_]{1,15}$/.test(row.account) && ['引用', '转发', '评论'].includes(row.kind) &&
+        (row.followers == null || integer(row.followers) && row.followers >= 0) && /^\d{1,30}$/.test(row.id))
+      const at = row.at == null ? null : Date.parse(row.at)
+      if (foundMention(p, {...row, text: text(row.text, 500), at: Number.isFinite(at) ? at : null}, now)) added++
+    } catch { /* One unusable row must not hide the others. */ }
+  }
+  return added
+}
+
+function keepFound(c, group, rows, now) {
+  const known = new Set([...c.posts, ...c.found].map(x => x.url))
+  let added = 0
+  for (const row of rows) {
+    if (known.has(row.url)) continue
+    known.add(row.url)
+    const item = {id: crypto.randomUUID(), platform: group.platform, word: group.word, at: now, ...row}
+    // Too old to track, or already past the end of the campaign.
+    if (now >= windowEnd(c, {published: row.published, registered: now})) continue
+    if (c.searchAdded < c.searchAdd && c.posts.length < maxPosts &&
+        row.title.toLowerCase().includes(group.word.toLowerCase())) {
+      c.found.push(item)
+      try {
+        track(c, item, now)
+        c.searchAdded++
+        added++
+        continue
+      } catch { c.found.pop() }
+    }
+    if (c.found.filter(x => !x.dropped).length >= 100) continue
+    c.found.push(item)
+    added++
+  }
+  // Remember what was put away, so it does not come back, but not for ever.
+  const gone = c.found.filter(x => x.dropped)
+  if (gone.length > 300) { const old = new Set(gone.slice(0, gone.length - 300)); c.found = c.found.filter(x => !old.has(x)) }
+  return added
+}
+
+// Returns an error code, or '' after new data was saved. `page.caught` is set
+// when a page only repeats what an earlier check already saw.
+function apply(c, group, p, result, now, slot, page) {
   const row = unpack(group, result, now)
+  if (group.task === 'search') {
+    page.added = keepFound(c, group, row, now)
+    return ''
+  }
+  if (extras.includes(group.task)) {
+    const {ids} = result
+    if (slot.page <= 1 || !slot.page) slot.mark = ids[0] ?? slot.head ?? null
+    keepMentions(p, row.mentions, now)
+    page.caught = group.provider === 'xpoz' && group.task === 'quotes' ? !wordless(p).length :
+      slot.head != null && ids.includes(slot.head)
+    return ''
+  }
+  if (group.task === 'comments' && !row.length && result.next) return ''
   if (!row || Array.isArray(row) && !row.length) return 'no_data'
   if (group.task === 'comments') {
     // A conflict at the end of a page must not leave partially inserted replies.
     const draft = {feedback: p.feedback.slice()}
     for (const {text, id} of row) feedback(draft, text, now, id)
+    // These two lists are not sorted by time, so read every page up to the limit.
+    page.caught = draft.feedback.length === p.feedback.length && group.provider !== 'xpoz' && group.platform !== '公众号'
     p.feedback = draft.feedback
+    if (c.features.includes('mentions')) keepMentions(p, result.mentions, now)
   } else if (group.task === 'followers') {
     const account = p.account
     const prior = c.followerSamples.find(x => x.platform === p.platform &&
@@ -349,15 +499,27 @@ function apply(c, group, p, result, now) {
   return ''
 }
 
-function fail(slot, code, now) {
+function fail(slot, code, now, step) {
   slot.failures++
   slot.error = code
   const wait = minute * 2 ** Math.min(slot.failures - 1, 3)
-  slot.due = transient.includes(code) && slot.failures <= 3 ? now + wait : null
+  if (transient.includes(code) && slot.failures <= 3) slot.due = now + wait
+  // A later page is a bonus. Give up on it and begin again next time.
+  else if (slot.cursor && code !== 'denied') endRound(slot, now, step)
+  // Busy or unreachable services recover by themselves: try once per round.
+  else if (['rate_limit', 'transport', 'unavailable'].includes(code)) endRound(slot, now, step)
+  else slot.due = null
   return wait
 }
+function endRound(slot, now, step) {
+  slot.cursor = null
+  slot.page = 1
+  if (!(slot.next > now)) slot.next = planned(slot, now, step)
+  slot.due = slot.next
+}
 
-const captions = {stats: '帖子指标', comments: '评论', readings: '阅读', followers: '官号粉丝'}
+const captions = {stats: '帖子指标', comments: '评论', readings: '阅读', followers: '官号粉丝',
+  search: '找新帖', quotes: '引用', quoters: '引用', retweets: '转发'}
 
 export function settle(state, ticket, result, errorCode, now) {
   check(object(ticket) && validId(ticket.id) && Array.isArray(ticket.targets) &&
@@ -377,25 +539,38 @@ export function settle(state, ticket, result, errorCode, now) {
     slot.ticket = null
     const p = livePost(c, group, now)
     if (!p) continue
+    const step = every(c, group), page = {caught: false}
     let code = error
     if (!code) {
-      try { code = apply(c, group, p, result, now) }
+      try { code = apply(c, group, p, result, now, slot, page) }
       catch { code = 'invalid_payload' }
     }
     if (!code || code === 'no_data' || code === 'outside_window') {
       slot.failures = 0
       slot.error = code
-      slot.due = now + c.intervalMinutes * minute
+      const pages = group.task === 'search' ? 1 : c.commentPages ?? 1
+      if (!code && typeof result.next === 'string' && result.next.length <= 8192 &&
+          !page.caught && (slot.page ?? 1) < pages) {
+        slot.cursor = result.next
+        slot.page = (slot.page ?? 1) + 1
+        slot.due = now
+      } else {
+        if (!code && group.provider === 'xpoz' && group.task === 'quotes') {
+          for (const m of group.posts.flatMap(wordless)) m.text = '（没有查到原话）'
+        }
+        if (slot.mark) { slot.head = slot.mark; slot.mark = null }
+        endRound(slot, now, step)
+      }
       if (!code) c.cloud.lastAt = now
     } else {
-      const wait = fail(slot, code, now)
+      const wait = fail(slot, code, now, step)
       if (code === 'rate_limit') {
         state.gates ??= {}
         state.gates[group.provider] = Math.max(state.gates[group.provider] || 0, now + wait)
       }
-      if (code === 'denied') denied.add(group.provider)
+      if (code === 'denied' && !extras.includes(group.task)) denied.add(group.provider)
     }
-    const detail = group.platform + ' · ' + captions[group.task] + (code ? ' · ' + code : '')
+    const detail = group.platform + ' · ' + captions[group.task] + (page.added ? ' · ' + page.added + ' 篇' : '') + (code ? ' · ' + code : '')
     event(c, code ? '云端采集未更新' : '云端采集成功', detail, now)
     settled++
   }
@@ -405,7 +580,7 @@ export function settle(state, ticket, result, errorCode, now) {
     let affected = false, other = false
     for (const group of resources(c).values()) {
       if (!denied.has(group.provider)) { other = true; continue }
-      const slot = plan.slots[group.key]
+      const slot = plan.slots[group.key] ??= fresh(now)
       Object.assign(slot, {error: 'denied', due: null, ticket: null})
       affected = true
     }
