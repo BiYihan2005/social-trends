@@ -1,4 +1,4 @@
-"""Social Trends desktop launcher. Python 3.10+ and Tk, no HTTP listener."""
+"""SocialTrends desktop launcher. Python 3.10+ and Tk, no HTTP listener."""
 
 import datetime as dt
 import io
@@ -267,7 +267,7 @@ class App:
         self.session = self.results = None
         self.messages = queue.Queue()
         self.closing = False
-        root.title("Social Trends · 采集助手")
+        root.title("SocialTrends · 采集助手")
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.report_callback_exception = self.safe_error
         root.columnconfigure(0, weight=1)
@@ -279,7 +279,7 @@ class App:
         header = ttk.Frame(body)
         header.grid(sticky="ew")
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text="Social Trends    采集助手", font=("TkDefaultFont", 17, "bold")).grid(
+        ttk.Label(header, text="SocialTrends    采集助手", font=("TkDefaultFont", 17, "bold")).grid(
             row=0, column=0, sticky="w")
         ttk.Button(header, text="运行 AI 分析", command=self.ai).grid(row=0, column=1)
         ttk.Label(body, text="仅使用你有权访问的公开数据和自己的密钥。关闭窗口会停止本助手的定时任务。").grid(

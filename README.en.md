@@ -1,6 +1,6 @@
 <div align="center">
 
-![Making Waves. Social Trends, social campaign monitoring and review](docs/images/cover.en.webp)
+![Making Waves. SocialTrends, social campaign monitoring and review](docs/images/cover.en.webp)
 
 [中文](README.md) · **English**
 
@@ -8,7 +8,7 @@
 
 </div>
 
-Social Trends is a website for checking how a social media campaign is doing. It covers rednote (小红书, Xiaohongshu), WeChat Official Accounts and X.
+SocialTrends is a website for checking how a social media campaign is doing. It covers rednote (小红书, Xiaohongshu), WeChat Official Accounts and X.
 
 A product launch can put dozens of posts on several platforms at once. To see how it went, someone has to open each post and copy down the numbers. The costs sit in another spreadsheet, the comments have to be read separately, and at the end it all has to be turned into a report.
 
@@ -21,15 +21,16 @@ There is a demo campaign on the site. It is free and needs no account.
 ## Contents
 
 - [Questions it answers](#questions-it-answers)
+- [Features](#features)
 - [See the demo in three minutes](#see-the-demo-in-three-minutes)
 - [What each page does](#what-each-page-does)
 - [Use your own data](#use-your-own-data)
+- [Working as a team](#working-as-a-team)
 - [How alerts and numbers are worked out](#how-alerts-and-numbers-are-worked-out)
 - [Why the pages look the way they do](#why-the-pages-look-the-way-they-do)
 - [How it is built](#how-it-is-built)
 - [Where your data is kept](#where-your-data-is-kept)
 - [Common questions](#common-questions)
-- [What it cannot do yet](#what-it-cannot-do-yet)
 - [Run it on your computer](#run-it-on-your-computer)
 - [Words you will see on screen](#words-you-will-see-on-screen)
 
@@ -37,7 +38,7 @@ There is a demo campaign on the site. It is free and needs no account.
 
 | What you want to know | Where to look |
 | --- | --- |
-| How much was spent in total, and on each platform | The overview at the top of the home page |
+| Total exposure and total cost across all platforms | The overview at the top of the home page |
 | Which posts have a problem to deal with first | Alerts, on the home page |
 | When a post started to grow | Post trends. Open a post to see the gain every 20 minutes |
 | Whether paid promotion was worth it | The pale yellow band on a post's chart, or Review → Promotion |
@@ -49,6 +50,21 @@ There is a demo campaign on the site. It is free and needs no account.
 It is meant for people in marketing, social media operations, PR and paid growth. If you work alone, open the site and import a spreadsheet. If several people need it, you can set up your own [team site](docs/cloud.md).
 
 ![Bring data in, read alerts, trends, costs and comments on the site, then export a report and tables](docs/images/flow.en.svg)
+
+## Features
+
+| Feature | What it does | Available in |
+| --- | --- | --- |
+| Post trends | Records how each post changes over time, as running totals or gains per interval | Every setup |
+| Alerts | Fixed rules that flag suspected fake reads, natural breakouts, promotion problems and large accounts | Every setup |
+| Cost analysis | Adds up creator fees, promotion and other costs, and works out the cost per thousand on each platform | Every setup |
+| Campaign report | Exports a full report as Markdown, plus tables of readings and comments | Every setup |
+| Automatic collection | Queries public data from rednote, WeChat and X at the interval you set | Team site, desktop helper |
+| Finding posts by keyword | Searches public posts from the last 7 days at regular intervals. You confirm which ones to track, or let it add a set number | Team site |
+| Several pages of comments | Reads up to 10 pages of comments per round, and stops early when there is nothing new | Team site |
+| Large account activity | Checks who reposted or quoted a post on X, and records accounts with at least 100,000 followers | Team site |
+| Conversion feed | Your own backend sends sign-ups or API applications on a schedule, and the chart updates | Team site |
+| Comment summaries with AI | Turns comments into a draft with user quotes, for a person to check | Team site, desktop helper |
 
 ## See the demo in three minutes
 
@@ -70,13 +86,19 @@ The guide in the top right corner of the site has the same steps, with buttons t
 
 ### Home
 
-The dark panel is the overview. It opens on all platforms together. The large number is the total cost, and if you entered a budget, the line below says how much is left or how far over you are. Each platform has a card with its number of posts, its reads or impressions, what it cost, and the cost per thousand.
+The dark panel is the overview. It opens on all platforms together. The large number is the total exposure. Each platform has a card with its number of posts, its reads or impressions, what it cost and the cost per thousand. Click a card to see that platform on its own. The four boxes underneath show total shares, total cost, total CPM (the cost per thousand) and the number of posts published.
 
 Click a card to switch to that platform and see one curve per post. Every curve starts at the moment the post went out, so older and newer posts can be compared. Click the dot at the end of a curve to open the post.
 
-Below are the alerts, with problems on the left and good news on the right. Each one gives the time, the numbers and the reason. Once you have dealt with one, mark it as done and it folds away.
+Below are the alerts, with problems on the left and good news on the right. Each one gives the time, the numbers and the reason. Once you have dealt with a problem, press 搞定 (Done). For good news, press Get. The alert then folds away.
 
 ![Alerts, with problems on the left and good news on the right](docs/images/alerts.webp)
+
+### Posts found by keyword
+
+A team site can search for public posts with the keywords you set. The results are listed on the home page and in Manage. Press 加入跟踪 (Track) to start collecting data for a post, or 忽略 (Ignore) to remove it from the list.
+
+![Posts found by keyword, each with a button to track or ignore it](docs/images/found.webp)
 
 ### Post trends
 
@@ -94,11 +116,11 @@ For a promoted post, switch to gains. The pale yellow band is the time it was be
 
 ![A promoted rednote post, with the promotion period in pale yellow](docs/images/promo.webp)
 
-Further down are the tone of the comments and the ones that need a person to reply. For posts on X, you can also record reposts, quotes and replies from large accounts.
+Further down are the tone of the comments and the ones that need a person to reply. Posts on X also have a section for large accounts. Their activity can be found automatically or entered by hand, and you can correct the tone if the keyword rules got it wrong.
 
 ### Conversions (optional)
 
-If you are launching a model or an API, you can import the hourly number of API applications and see whether it rose after the posts. For other products, use sign-ups or downloads. If you don't need this page, leave it out.
+If you are launching a model or an API, you can import the hourly number of API applications and see whether it rose after the posts. For other products, use sign-ups or downloads. If you don't need this page, leave it out. Numbers can be imported from a spreadsheet, and on a team site your own backend can send them automatically.
 
 ![API applications and post times on one chart, with clickable numbered events](docs/images/conversion.webp)
 
@@ -114,7 +136,7 @@ There are five parts: platforms, posts, comments, promotion and the report. Writ
 
 ### Manage
 
-Add posts, change costs, record promotion periods, and pause or end the campaign.
+Add posts, change costs, record promotion periods, connect conversion data, and pause or end the campaign.
 
 ### On a phone
 
@@ -154,7 +176,16 @@ To stop, pause the campaign. If you only close the page, a team site keeps colle
 
 If you are not sure how to set this up, copy a prompt from the [prompt list](docs/prompts.md) and let an AI assistant walk you through it. Never give it a password or an API key.
 
-### Working as a team
+### Extra collection options
+
+A team site offers these options when you create a campaign. They are all off by default, and every query counts towards the campaign's limit and the team's monthly limit.
+
+- **Find posts by keyword.** Up to 5 keywords per campaign, searched every 1 to 168 hours. The number of posts added automatically starts at 0, which means a person confirms each one.
+- **Comments.** Up to 10 pages per round. For posts with a very large number of comments, the result may still not include all of them.
+- **Large accounts.** Checks reposts and quotes of posts on X and keeps only public accounts with at least 100,000 followers. With TwittrAPI and comments switched on, it checks people who replied as well.
+- **Conversion feed.** Switch it on in Manage to get a token. Your backend uses it to send the number of new sign-ups each hour. The format is in the [team site guide](docs/cloud.md#转化数据自动接入) (in Chinese).
+
+## Working as a team
 
 A team site has its own address and requires sign-in. An admin sends an invitation link, and colleagues register through it. There are three roles:
 
@@ -190,7 +221,7 @@ Alerts follow fixed rules and do not use AI. The rules are in [dist/signals.mjs]
 The numbers on the page follow these rules:
 
 - **Missing stays blank.** If a platform gives no share count, there is no share rate. It is never filled in with 0.
-- **Different counts are not added together.** Reads on rednote and WeChat, and impressions or views on X, mean different things, so they are listed by platform. Costs and interactions can be added, and the overview shows their totals.
+- **Total exposure adds the platforms together.** It uses impressions or views on X, and reads on rednote and WeChat. An impression means a post was shown and a read means it was opened, so they are not quite the same thing. That is why the cards show each platform's own number. Posts with no reading in the latest check are left out, and the line under the total says how many posts were counted. To compare value for money, use the cost per thousand on the cards.
 - **A gain needs two readings.** If a reading was missed, a number went down or the data source changed, that interval is left blank.
 - **Cost per thousand only uses posts with both a cost and a read count.** It is their total cost divided by their total reads, times 1,000. The page says how many posts were used.
 - **ROI is hidden by default.** You have to enter the gross profit and every cost, then confirm. Growth during a promotion is not always caused by it.
@@ -201,7 +232,7 @@ The numbers on the page follow these rules:
 
 **Every alert shows its reasons.** "Abnormal data" on its own is no help. Each alert gives the time, the gain and the usual level, which is enough to go and ask the creator.
 
-**The total comes first, then each platform.** A manager asks what it all cost. The person running it wants to know which platform was good value. So the total cost is the big number, the platforms sit beside it, and the curves are one click further in.
+**The totals come first, then each platform.** There are only five totals: exposure, shares, cost, CPM and posts published. The platform cards sit beside them for comparison, and the curves are one click further in. The curves are not decoration either: each one is a post.
 
 **Reads, shares and likes share one chart.** Bought traffic usually lifts reads alone, and that only shows when the lines are together. A post may have tens of thousands of reads and a few dozen shares, and on an ordinary scale the shares would vanish. On the totals chart, each step up the axis therefore stands for a larger amount, and a note under the chart says so.
 
@@ -219,13 +250,13 @@ The numbers on the page follow these rules:
 
 **The website** is plain JavaScript with no framework and nothing to install. Any static host can serve it. The charts are hand-written SVG. The public site runs on GitHub Pages.
 
-**The team site** adds a backend on Cloudflare Workers. Every minute it looks for posts that are due, queries them and writes the results to Supabase. Each query is reserved before it is sent, which avoids checking the same post twice and paying twice.
+**The team site** adds a backend on Cloudflare Workers. Every minute it looks for work that is due, runs several queries at the same time and writes the results to Supabase. The next check is set from the planned time, so small delays do not add up. Each query is reserved before it is sent, which avoids checking the same post twice and paying twice. If a data service limits requests or is down, the work is put off and picked up again later.
 
 **The desktop helper** is written in Python and has a small window. It takes the list of posts from the website, queries them on schedule, keeps the results in a local SQLite file by default, and hands them back to the website.
 
 | Folder | What is in it |
 | --- | --- |
-| [`dist/`](dist) | The website. `core.mjs` handles data and calculations, `signals.mjs` the alert rules, `monitor.mjs` the pages, `plot.mjs` the curves, `app.css` the styles |
+| [`dist/`](dist) | The website. `core.mjs` handles data and calculations, `signals.mjs` the alert rules, `monitor.mjs` the pages, `discover.mjs` the list of posts found, `plot.mjs` the curves, `app.css` the styles |
 | [`cloud/`](cloud) | The team site backend. `worker.mjs` is the entry point, `team.mjs` handles members and invitations, `jobs.mjs` scheduled queries, `providers.mjs` the data services, `setup.sql` creates the database |
 | [`collector/`](collector), `launch.pyw` | The desktop helper |
 | [`docs/`](docs) | Guides, and the pictures used on this page |
@@ -239,6 +270,7 @@ Data structures, the collection process and field definitions are in the [archit
 - **The public site** has no sign-in and does not accept API keys. An imported spreadsheet stays in the open page and is not uploaded. The page is also blocked from sending data to other sites.
 - **To continue later**, click the lock in the top right corner before you close the page and set a passphrase. The data is encrypted and kept in that browser. A forgotten passphrase cannot be recovered, so export anything important.
 - **A team site** keeps its data in your own Supabase project, where the author of this project cannot see it. API keys are encrypted before they are saved and are never shown again. Nobody can register without an invitation link.
+- **The conversion feed** uses a token that can only write conversion numbers to one campaign. It cannot read anything. Only a hash of it is stored, and you can replace it or switch it off at any time.
 - **Anyone who can sign in to your Supabase dashboard** can read the campaigns, costs and comments in the database. Look after that account.
 - **Downloaded reports and tables are not encrypted.** They may contain costs and user comments, so check them before you send them on.
 
@@ -256,16 +288,9 @@ There is more detail in [SECURITY.md](SECURITY.md) (in Chinese).
 
 **Why are some places blank?** Either the platform did not give that number, or two readings could not be compared. Blank means unknown. It does not mean 0.
 
+**Do updates arrive on time?** The backend checks for due work every minute. Within the limits of Cloudflare's free plan it can run about 30 queries a minute. With more than that waiting, or when a data service limits requests, updates come later.
+
 **Is a team site hard to set up?** You don't need to write code, but you will be going back and forth between three websites. The [setup guide](docs/cloud.md) says what to click at each step, and the prompts let an AI assistant guide you.
-
-## What it cannot do yet
-
-- Sign-in, invitations, collection and AI have only been tested with simulated data. They have not been run end to end on a real Supabase project, a real Cloudflare account or the paid APIs. Try it with one post first.
-- It only follows posts you register. It does not search for new ones by keyword.
-- It reads only the first page of comments, which does not stand for all of them.
-- Activity from large accounts has to be entered by hand, because the data services do not return the follower counts of people who repost. In automatically collected campaigns you cannot enter it yet, and you cannot mark alerts as done.
-- Conversion numbers have to be exported from your own system as CSV. There is no direct connection, and automatically collected campaigns do not support this page yet.
-- With many posts waiting, or when a data service limits requests, updates can arrive later than planned.
 
 ## Run it on your computer
 
@@ -296,9 +321,10 @@ Do not commit collection plans, exported tables or API keys to the repository.
 | --- | --- |
 | 宣发总览 | Campaign overview |
 | 监测提醒，要处理，好消息 | Alerts, to deal with, good news |
+| 找到的新帖，加入跟踪，忽略 | Posts found, track, ignore |
 | 帖子趋势 | Post trends |
 | 官号涨粉 | Official account followers |
-| 转化数据 | Conversions |
+| 转化数据，自动接入 | Conversions, automatic feed |
 | 传播复盘，复盘报告 | Review, campaign report |
 | 管理本期 | Manage this campaign |
 | 累计，每 20 分钟新增 | Running total, gain every 20 minutes |
