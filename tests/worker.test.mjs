@@ -37,13 +37,20 @@ function fixture(t) {
     ASSETS:{fetch:async()=>new Response("<html><head><meta content=\"connect-src 'none'\"></head></html>",
       {headers:{'content-type':'text/html'}})}
   }
-  const members = new Map(owners.map((owner,i)=>[owner,{
-    owner,enabled:true,rev:0,session_hash:null,session_until:0,secrets:{},
-    workspace:{campaigns:[]},due:null,ai_after:0,updated_at:new Date(instant).toISOString()
+  const rows = new Map(owners.map(owner=>[owner,{
+    owner,enabled:true,rev:0,workspace:{campaigns:[]},due:null,ai_after:0,updated_at:new Date(instant).toISOString()
   }]))
-  const row = owner=>members.get(owner)
+  // A is the admin, B an editor. C has an unconfirmed email.
+  const people = new Map(owners.map((id,i)=>[id,{id,name:'成员'+i,email:'test'+i+'@example.invalid',role:i?'editor':'admin',
+    active:true,session_hash:null,session_until:0,created_at:i}]))
+  const passwords = new Map(owners.map(id=>[id,pass]))
+  const team = {id:1,rev:0,secrets:{},monthly_cap:3000,month:'',used:0}
+  const invites = [], log = [], attempts = new Map()
+  const row = owner=>rows.get(owner)
+  const person = owner=>people.get(owner)
   const forbidden = [...keys,pass,masked,env.ST_MASTER,env.ST_SUPABASE_SECRET,env.ST_SUPABASE_URL]
   const state = {now:instant,dbRequests:0,requests:[],ai:[],beforeSave:null,offline:false,
+    admin:[],made:0,failInsert:'',
     provider:()=>json({code:200,data:{read_num:100,like_count:0,share_count:6}})}
   t.mock.method(Date,'now',()=>state.now)
   const leaks = []
@@ -53,7 +60,7 @@ function fixture(t) {
   }
   const protocolErrors = []
   t.after(()=>{
-    inspect([...members.values()],'database')
+    inspect([[...rows.values()],[...people.values()],team,invites,log,[...attempts]],'database')
     assert.deepEqual(leaks,[])
     assert.deepEqual(protocolErrors,[])
   })
@@ -82,27 +89,104 @@ function fixture(t) {
     if(state.offline)throw Error(masked)
     const body=init.body?JSON.parse(init.body):null
     if(url.pathname==='/auth/v1/token'){
-      const owner=owners.find((_,i)=>body.email==='test'+i+'@example.invalid')
-      if(!owner || body.password!==pass)return json({error:masked},401)
-      return json({access_token:masked,user:{id:owner,email_confirmed_at:owner===C?null:'2030-01-01T00:00Z'}})
+      const member=[...people.values()].find(m=>m.email===body.email)
+      if(!member || body.password!==passwords.get(member.id))return json({error:masked},401)
+      return json({access_token:masked,user:{id:member.id,email_confirmed_at:member.id===C?null:'2030-01-01T00:00Z'}})
     }
-    if(url.pathname!=='/rest/v1/st_workspaces'||q.get('enabled')!=='eq.true') {
-      protocolErrors.push('table or enabled filter')
+    if(url.pathname.startsWith('/auth/v1/admin/users')){
+      const id=url.pathname.split('/')[5]
+      state.admin.push(init.method)
+      if(init.method==='DELETE'){passwords.delete(id);return json({})}
+      if(init.method==='PUT'){passwords.set(id,body.password);return json({id})}
+      if([...people.values()].some(m=>m.email===body.email))return json({error:masked},422)
+      const made=[8,4,4,4,12].map(n=>'def'[state.made]?.repeat(n)).join('-')
+      state.made++
+      passwords.set(made,body.password)
+      return json({id:made})
+    }
+    if(url.pathname.startsWith('/rest/v1/rpc/')){
+      const name=url.pathname.split('/')[4]
+      if(name==='st_try'){
+        const hit=attempts.get(body.p_key),fresh=!hit||hit.until<body.p_now
+        attempts.set(body.p_key,{fails:fresh?1:hit.fails+1,until:fresh?body.p_now+body.p_window:hit.until})
+        return json(attempts.get(body.p_key).fails<=body.p_limit)
+      }
+      if(name==='st_commit'){
+        const target=row(body.p_owner)
+        if(state.beforeSave)await state.beforeSave(target,body)
+        if(team.monthly_cap!=null&&team.used>=team.monthly_cap)return json('cap')
+        if(!target.enabled||target.rev!==body.p_rev)return json('stale')
+        inspect(body,'database patch')
+        Object.assign(target,{workspace:body.p_workspace,due:body.p_due,rev:target.rev+1})
+        team.used++;team.month=new Date(state.now+8*60*minute).toISOString().slice(0,7)
+        return json('ok')
+      }
+      if(name==='st_shared')return json([...rows.values()].filter(r=>r.enabled&&r.owner!==body.p_me&&
+        r.workspace.campaigns.some(c=>c.shared===true)).map(r=>({owner:r.owner,rev:r.rev,name:person(r.owner).name,
+        campaigns:body.p_full?r.workspace.campaigns.filter(c=>c.shared===true):[]})))
+      if(name==='st_member'){
+        const actor=person(body.p_actor),target=person(body.p_id)
+        if(actor.role!=='admin'||!actor.active)return json('role')
+        if(actor===target)return json('self')
+        Object.assign(target,{role:body.p_role,active:body.p_active},body.p_active?{}:{session_hash:null})
+        if(!body.p_active||body.p_role!=='admin')for(let i=invites.length;i--;)
+          if(invites[i].used_at==null&&(invites[i].created_by===target.id||invites[i].member===target.id&&!body.p_active))invites.splice(i,1)
+        return json('ok')
+      }
+    }
+    // A tiny PostgREST: eq, is, gt, lte, like, in and not.is.null filters.
+    const matches=item=>[...q].every(([k,v])=>{
+      if(['select','order','limit'].includes(k))return true
+      const x=item[k]??null
+      if(v==='is.null')return x===null
+      if(v==='not.is.null')return x!==null
+      if(v==='is.true')return x===true
+      const [,op,want]=v.match(/^(eq|gt|lte|like|in)\.(.*)$/)||[]
+      if(op==='eq')return String(x)===want
+      if(op==='gt')return x!==null&&x>Number(want)
+      if(op==='lte')return x!==null&&x<=Number(want)
+      if(op==='like')return String(x).startsWith(want.replace('*',''))
+      if(op==='in')return want.slice(1,-1).split(',').includes(x)
+      protocolErrors.push('unknown filter '+k+'='+v)
+    })
+    const pick=item=>q.has('select')?Object.fromEntries(q.get('select').split(',').map(k=>[k,item[k]])):item
+    const table=url.pathname.split('/')[3]
+    if(table!=='st_workspaces'){
+      const list={st_members:[...people.values()],st_team:[team],st_invites:invites,st_log:log,
+        st_attempts:[...attempts].map(([key,v])=>({key,...v}))}[table]
+      if(!list){protocolErrors.push('table '+table);return json({},403)}
+      const hit=list.filter(matches)
+      if(init.method==='GET')return json(hit.map(pick))
+      if(init.method==='PATCH'){hit.forEach(item=>Object.assign(item,body));return json(hit)}
+      if(init.method==='DELETE'){
+        if(table==='st_attempts')hit.forEach(x=>attempts.delete(x.key))
+        else if(table==='st_invites')hit.forEach(x=>invites.splice(invites.indexOf(x),1))
+        else protocolErrors.push('delete from '+table)
+        return json(hit)
+      }
+      if(state.failInsert===table)return json({error:masked},500)
+      if(table==='st_members')people.set(body.id,{active:true,session_hash:null,session_until:0,...body})
+      else if(table==='st_log')log.push(body)
+      else if(table==='st_invites')invites.push({used_at:null,...body})
+      else protocolErrors.push('insert into '+table)
+      return json([body],201)
+    }
+    if(init.method==='POST'){
+      rows.set(body.owner,{owner:body.owner,enabled:true,rev:0,workspace:{campaigns:[]},due:null,ai_after:0})
+      return json([body],201)
+    }
+    if(q.get('enabled')!=='eq.true') {
+      protocolErrors.push('enabled filter')
       return json({},403)
     }
-    if(q.has('due')){
-      const now=Number(q.get('due').slice(4))
-      const rows=[...members.values()].filter(r=>r.enabled&&r.due!=null&&r.due<=now)
-        .sort((a,b)=>a.due-b.due).slice(0,Number(q.get('limit')))
-      return json(rows.map(({owner})=>({owner})))
-    }
-    const selected=row(q.get('owner')?.slice(3))
-    if(!selected?.enabled)return json([])
-    if(init.method==='GET')return json([selected])
+    const found=[...rows.values()].filter(matches)
+    if(init.method==='GET')return json(found.sort((a,b)=>a.due-b.due).slice(0,Number(q.get('limit')||1e9)).map(pick))
+    if(init.method==='PATCH'&&Object.keys(body).join()==='due'){found.forEach(x=>{x.due=body.due});return json(found.map(pick))}
     if(init.method!=='PATCH'||!q.has('rev')) {
       protocolErrors.push('unversioned update')
       return json({},403)
     }
+    const selected=row(q.get('owner').slice(3))
     if(state.beforeSave)await state.beforeSave(selected,body)
     if(!selected.enabled || q.get('rev')!=='eq.'+selected.rev)return json([])
     if(body.rev!==selected.rev+1)protocolErrors.push('revision skipped')
@@ -130,16 +214,16 @@ function fixture(t) {
     assert.ok(!/Domain=/i.test(set))
     const cookie=set.split(';')[0]
     const {sessionTag}=response.body
-    assert.equal(sessionTag,row(owner).session_hash.slice(0,16))
-    const call=data=>api({sessionTag,rev:row(owner).rev,...data},cookie)
+    assert.equal(sessionTag,person(owner).session_hash.slice(0,16))
+    const call=data=>api({sessionTag,rev:row(data.home||owner).rev,...data},cookie)
     return {cookie,sessionTag,call,put:async(provider='tikhub',value=keys[0])=>ok(await call({op:'key',provider,value})),
       start:async c=>ok(await call({op:'start',campaign:c,consent:true}))}
   }
-  return {state,env,row,login,loginRequest,send,api,run:()=>runSchedule(env,send)}
+  return {state,env,row,person,people,team,invites,log,login,loginRequest,send,api,run:()=>runSchedule(env,send)}
 }
 
-test('专属站资源标记、同源请求、配置及登录授权校验',async t=>{
-  const {api,env,send,state,row,loginRequest}=fixture(t)
+test('团队网站资源标记、同源请求、配置及登录授权校验',async t=>{
+  const {api,env,send,state,person,loginRequest}=fixture(t)
   const page=await route(new Request(origin),env,send)
   assert.match(await page.text(),/name="st-cloud"/)
   assert.match(page.headers.get('Content-Security-Policy'),/connect-src 'self'/)
@@ -156,32 +240,32 @@ test('专属站资源标记、同源请求、配置及登录授权校验',async 
   assert.equal(state.dbRequests,0)
   assert.equal((await api({...payload,password:'incorrect'})).status,401)
   assert.equal((await api(loginRequest(C))).status,401)
-  row(A).enabled=false
+  person(A).active=false
   assert.equal((await api(payload)).status,401)
-  assert.equal(row(A).session_hash,null)
+  assert.equal(person(A).session_hash,null)
   assert.equal((await api({op:'sync'})).status,401)
 })
 
 test('单会话替换、错配、到期、登出与管理员停用',async t=>{
-  const {login,row,api,state,run}=fixture(t)
+  const {login,row,person,api,state,run}=fixture(t)
   const old=await login()
   const session=await login()
   assert.equal(ok(await api({op:'sync'},session.cookie)).sessionTag,session.sessionTag)
   assert.equal((await session.call({op:'sync',sessionTag:old.sessionTag})).body.error,'switched')
   assert.equal((await old.call({op:'sync'})).status,401)
   const token=session.cookie.split('.')[1]
-  assert.match(row(A).session_hash,/^[0-9a-f]{64}$/)
-  assert.notEqual(token,row(A).session_hash)
-  assert.ok(!JSON.stringify(row(A)).includes(token))
+  assert.match(person(A).session_hash,/^[0-9a-f]{64}$/)
+  assert.notEqual(token,person(A).session_hash)
+  assert.ok(!JSON.stringify(person(A)).includes(token))
   assert.equal((await api({op:'sync'},session.cookie.replace(A,B))).status,401)
-  assert.equal(row(A).session_until,instant+60*minute)
+  assert.equal(person(A).session_until,instant+60*minute)
   state.now+=60*minute
   assert.equal((await session.call({op:'sync'})).status,401)
   const fresh=await login()
   const logout=await fresh.call({op:'logout'})
   assert.match(logout.headers.get('Set-Cookie'),/Max-Age=0/)
   assert.equal((await fresh.call({op:'sync'})).status,401)
-  assert.equal(row(A).session_hash,null)
+  assert.equal(person(A).session_hash,null)
   const active=await login()
   await active.put()
   await active.start(plan())
@@ -191,13 +275,11 @@ test('单会话替换、错配、到期、登出与管理员停用',async t=>{
   assert.equal((await active.call({op:'sync'})).status,401)
 })
 
-test('两位成员同一链接分别计费，成员内同帖合并，客户端历史无权改写',async t=>{
-  const {login,row,state,run}=fixture(t)
+test('成员各自的活动互相看不到，共用团队密钥，客户端历史无权改写',async t=>{
+  const {login,row,team,state,run}=fixture(t)
   const a=await login(A),b=await login(B)
-  assert.equal((await b.call({op:'key',provider:'tikhub',value:keys[0],sessionTag:a.sessionTag})).body.error,'switched')
-  assert.deepEqual(row(B).secrets,{})
+  assert.equal((await b.call({op:'sync',sessionTag:a.sessionTag})).body.error,'switched')
   await a.put()
-  await b.put('tikhub',keys[1])
   const c=plan(),other=plan({name:'同账号另一活动'})
   c.calls=998
   c.posts[0].samples=[{t:instant,reads:99999}]
@@ -206,48 +288,48 @@ test('两位成员同一链接分别计费，成员内同帖合并，客户端�
   assert.deepEqual(initial.campaigns[0].posts[0].samples,[])
   await a.start(other)
   await b.start(plan({id:c.id,name:'另一成员独立活动'}))
-  state.provider=({credential})=>json({code:200,data:{read_num:credential==='Bearer '+keys[0]?100:20}})
   await run()
-  assert.deepEqual(state.requests.map(r=>r.credential).sort(),keys.slice(0,2).map(k=>'Bearer '+k).sort())
-  const readA=ok(await a.call({op:'sync',rev:-1,owner:B})),readB=ok(await b.call({op:'sync',rev:-1,owner:A}))
+  assert.deepEqual(state.requests.map(r=>r.credential),['Bearer '+keys[0],'Bearer '+keys[0]])
+  assert.equal(team.used,2)
+  const readA=ok(await a.call({op:'sync'})),readB=ok(await b.call({op:'sync'}))
   assert.equal(readA.requests,1)
-  assert.equal(readB.requests,1)
   assert.equal(readA.campaigns.length,2)
   assert.equal(readB.campaigns.length,1)
+  assert.equal(readB.campaigns[0].name,'另一成员独立活动')
   for(const saved of readA.campaigns){
     assert.equal(saved.calls,1)
     assert.equal(summary(saved.posts,'reads').n,100)
     assert.match(report(saved),/100/)
   }
-  assert.equal(summary(readB.campaigns[0].posts,'reads').n,20)
-  assert.equal((await b.call({op:'pause',id:other.id})).status,400)
+  // Someone else's private campaign answers exactly like one that never existed.
+  for(const id of [other.id,plan().id])for(const op of ['pause','end','share','review','preview'])
+    assert.equal((await b.call({op,id,home:A,shared:true})).body.error,'gone')
+  assert.equal((await b.call({op:'start',home:A,campaign:other,consent:true})).body.error,'gone')
   assert.equal(row(A).workspace.campaigns[1].state,'active')
-  assert.deepEqual(ok(await a.call({op:'sync'})),{unchanged:true})
+  assert.deepEqual(ok(await a.call({op:'sync',tag:readA.tag})),{unchanged:true})
   await run()
   assert.equal(state.requests.length,2)
 })
 
-test('密文绑定成员、供应商与主密钥，错误绑定不发送请求',async t=>{
-  const {login,row,env,state,run}=fixture(t)
-  const a=await login(A),b=await login(B)
+test('密文绑定供应商与主密钥，错误绑定不发送请求',async t=>{
+  const {login,row,team,env,state,run}=fixture(t)
+  const a=await login(A)
   await a.put()
-  const saved=structuredClone(row(A).secrets.tikhub)
+  const saved=structuredClone(team.secrets.tikhub)
   assert.equal(atob(saved.iv).length,12)
   await a.put()
-  assert.notEqual(row(A).secrets.tikhub.iv,saved.iv)
+  assert.notEqual(team.secrets.tikhub.iv,saved.iv)
   await a.put('xpoz')
-  await b.put()
-  const returned=ok(await a.call({op:'sync',rev:-1}))
+  const returned=ok(await a.call({op:'sync'}))
   assert.deepEqual(returned.providers.sort(),['tikhub','xpoz'])
   for(const field of ['secrets','session_hash','session_until','jobs']) assert.ok(!(field in returned))
+  assert.ok(!JSON.stringify(returned).includes(saved.box))
   await a.start(plan())
-  await b.start(plan())
-  row(B).secrets.tikhub=saved
-  row(A).secrets.tikhub=row(A).secrets.xpoz
+  team.secrets.tikhub=team.secrets.xpoz
   await run()
   assert.equal(state.requests.length,0)
-  for(const owner of [A,B])assert.equal(row(owner).workspace.campaigns[0].cloud.error,'missing_credential')
-  row(A).secrets.tikhub=saved
+  assert.equal(row(A).workspace.campaigns[0].cloud.error,'missing_credential')
+  team.secrets.tikhub=saved
   const id=row(A).workspace.campaigns[0].id
   ok(await a.call({op:'pause',id}))
   ok(await a.call({op:'resume',id,consent:true}))
@@ -369,25 +451,27 @@ test('掉线和限流等待，非成功不写零值，最终额度到顶停止',
 
 test('某成员被拒绝时不阻塞其他成员，响应内含凭据时不入库',async t=>{
   const {login,row,state,run}=fixture(t)
-  for(const [index,owner] of [A,B].entries()){
-    const session=await login(owner)
-    await session.put('tikhub',keys[index])
-    await session.start(plan())
+  await (await login(A)).put()
+  for(const owner of [A,B])await (await login(owner)).start(plan())
+  let first=true
+  state.provider=()=>{
+    if(first){first=false;return json({error:masked},403)}
+    return json({code:200,data:{read_num:4,message:keys[0]}})
   }
-  state.provider=({credential})=>credential.endsWith(keys[0])?
-    json({error:masked},403):json({code:200,data:{read_num:4,message:keys[1]}})
   await run()
   assert.equal(state.requests.length,2)
-  assert.equal(row(A).workspace.campaigns[0].state,'paused')
-  assert.equal(row(A).workspace.campaigns[0].cloud.error,'denied')
-  assert.equal(row(B).workspace.campaigns[0].cloud.error,'rejected')
-  assert.equal(row(B).workspace.campaigns[0].posts[0].samples.length,0)
+  // Members run at the same time, so either one may get the first answer.
+  const both=[A,B].map(o=>row(o).workspace.campaigns[0])
+  const denied=both.find(c=>c.cloud.error==='denied'),other=both.find(c=>c!==denied)
+  assert.equal(denied.state,'paused')
+  assert.equal(other.cloud.error,'rejected')
+  assert.equal(other.posts[0].samples.length,0)
   await run()
   assert.equal(state.requests.length,2)
 })
 
 test('用户误贴机密被拒绝，删除过期计划依赖的密钥仍然可行',async t=>{
-  const {login,state,row,env,run}=fixture(t)
+  const {login,state,team,env,run}=fixture(t)
   const a=await login()
   for(const value of [env.ST_SUPABASE_SECRET,env.ST_MASTER,keys[2]]){
     const result=await a.call({op:'key',provider:'tikhub',value})
@@ -400,7 +484,7 @@ test('用户误贴机密被拒绝，删除过期计划依赖的密钥仍然可�
   await a.start(c)
   state.now+=6*minute
   ok(await a.call({op:'remove',provider:'tikhub'}))
-  assert.deepEqual(row(A).secrets,{})
+  assert.deepEqual(team.secrets,{})
   await run()
   assert.equal(state.requests.length,0)
 })
@@ -422,9 +506,12 @@ test('云端 AI 只发送确认的样本，拒绝变更与重复点击，草稿�
   const preview=ok(await a.call({op:'preview',id}))
   assert.deepEqual(preview.samples,[{id:'C1',text:quote}])
   const selection=JSON.stringify(preview.samples)
-  const accepted={op:'analyze',id,selection,consent:true}
+  const accepted={op:'analyze',id,selection,consent:true,provider:'openai',model:'gpt-6-luna'}
   assert.equal((await a.call({...accepted,consent:false})).body.error,'consent')
   assert.equal((await a.call({...accepted,selection:'[]'})).body.error,'consent')
+  assert.equal((await a.call({...accepted,provider:'kimi',model:'kimi-k3.2-flash'})).body.error,'missing')
+  for(const bad of [{provider:'tikhub'},{provider:'constructor'},{provider:'https://evil.example'},{model:''},{model:'a b'},{model:null}])
+    assert.equal((await a.call({...accepted,...bad})).body.error,'invalid')
   assert.equal(state.ai.length,0)
   const point='有用户希望改进导出进度提示。'
   const answer={feedback:[{point,evidence:[{id:'C1',quote:'批量导出太慢'}]}],risks:[],follow_up:[]}
@@ -448,8 +535,23 @@ test('云端 AI 只发送确认的样本，拒绝变更与重复点击，草稿�
   assert.equal(state.ai.length,2)
 })
 
+test('各家模型密钥分开保存，明显填错服务商时拒绝',async t=>{
+  const {login,team}=fixture(t)
+  const a=await login(),tail='abcdefgh12345678'
+  for(const [provider,value] of [['claude','sk-'+tail],['openai','sk-ant-'+tail],['kimi','sk-ant-'+tail],
+    ['openai',tail],['tikhub','sk-'+tail],['glm','bad+key/'+tail],['unknown','sk-'+tail]])
+    assert.ok((await a.call({op:'key',provider,value})).body.error,provider)
+  assert.deepEqual(team.secrets,{})
+  for(const [provider,value] of [['claude','sk-ant-'+tail],['kimi','sk-'+tail],['deepseek','sk-'+tail],['glm','0a1b2c3d.'+tail],['doubao',tail]])
+    ok(await a.call({op:'key',provider,value}))
+  assert.deepEqual(Object.keys(team.secrets).sort(),['claude','deepseek','doubao','glm','kimi'])
+  assert.ok(!JSON.stringify(team).includes(tail))
+  ok(await a.call({op:'remove',provider:'claude'}))
+  assert.equal(team.secrets.claude,undefined)
+})
+
 test('工作区达到容量上限时保留历史、暂停排队，禁止新计费', async t=>{
-  const {login,run,state,row}=fixture(t)
+  const {login,run,state,row,team}=fixture(t)
   const member=await login()
   await member.put()
   const c=plan()
@@ -465,7 +567,7 @@ test('工作区达到容量上限时保留历史、暂停排队，禁止新计�
   assert.equal(stored.note.length,1024*1024)
   assert.equal((await member.call({op:'resume',id:c.id,consent:true})).body.error,'limit')
   assert.equal((await member.call({op:'remove',provider:'tikhub'})).status,200)
-  assert.equal(row(A).secrets.tikhub,undefined)
+  assert.equal(team.secrets.tikhub,undefined)
 })
 
 test('网页草稿实际提交格式可采集，密钥不经活动、报告和浏览器存储',async t=>{
@@ -492,4 +594,182 @@ test('网页草稿实际提交格式可采集，密钥不经活动、报告和�
   assert.match(browser,/credentials:'same-origin'/)
   assert.match(browser,/redirect:'error'/)
   assert.equal(browser.match(/\bfetch\(/g).length,1)
+})
+
+// Teams: roles, invite links, sharing and the monthly limit.
+const good='a-long-enough-password'
+const invited=async(f,admin,data={role:'editor',allow:''})=>ok(await admin.call({op:'invite',...data})).link
+
+test('权限：只看的人不能改，编辑不能管团队，改权限立刻生效',async t=>{
+  const f=fixture(t),{login,person,row,state}=f
+  const a=await login(A),b=await login(B),c=plan()
+  const adminOnly=[{op:'key',provider:'tikhub',value:keys[0]},{op:'remove',provider:'tikhub'},{op:'cap',value:null},{op:'team'},
+    {op:'invite',role:'admin',allow:''},{op:'revoke',id:'0'.repeat(16)},{op:'member',id:A,role:'viewer',active:false},{op:'reset',id:A}]
+  for(const data of adminOnly)assert.equal((await b.call(data)).body.error,'role',data.op)
+  await a.put()
+  await a.start(c)
+  ok(await a.call({op:'share',id:c.id,shared:true}))
+  person(B).role='viewer'
+  const seen=ok(await b.call({op:'sync'})).campaigns
+  assert.equal(seen.length,1)
+  assert.deepEqual([seen[0].cloud.mine,seen[0].cloud.by,seen[0].cloud.shared],[false,'成员0',true])
+  for(const op of ['start','pause','resume','end','share','review','preview','analyze'])
+    assert.equal((await b.call({op,id:c.id,home:A,campaign:plan(),consent:true})).body.error,'role',op)
+  for(const op of ['constructor','toString','nope'])assert.equal((await b.call({op})).body.error,'invalid')
+  assert.equal(row(A).workspace.campaigns[0].state,'active')
+  assert.equal(row(B).workspace.campaigns.length,0)
+  assert.equal(state.requests.length,0)
+})
+
+test('共享：默认只有自己可见，编辑能接着管，收回后立刻看不到',async t=>{
+  const {login,row,log}=fixture(t)
+  const a=await login(A),b=await login(B),c=plan(),id=c.id
+  await a.put()
+  const started=await a.start(c)
+  assert.equal(started.campaigns[0].cloud.shared,false)
+  assert.equal(ok(await b.call({op:'sync'})).campaigns.length,0)
+  const before=ok(await b.call({op:'sync'})).tag
+  ok(await a.call({op:'share',id,shared:true}))
+  const seen=ok(await b.call({op:'sync',tag:before})).campaigns[0]
+  assert.equal(seen.id,id)
+  assert.ok(!('shared' in seen))
+  ok(await b.call({op:'review',id,home:A,edit:{field:'note',note:'同事写的结论'}}))
+  assert.equal(row(A).workspace.campaigns[0].note,'同事写的结论')
+  ok(await b.call({op:'start',home:A,campaign:{...c,name:'改过名字'},consent:true}))
+  assert.equal(row(A).workspace.campaigns[0].shared,true)
+  assert.equal(row(B).workspace.campaigns.length,0)
+  // A colleague cannot plant a new campaign in, or hide one from, its owner.
+  assert.equal((await b.call({op:'start',home:A,campaign:plan(),consent:true})).body.error,'gone')
+  assert.equal((await b.call({op:'share',id,home:A,shared:false})).body.error,'owner')
+  ok(await b.call({op:'exported',id,home:A,kind:'report'}))
+  ok(await a.call({op:'share',id,shared:false}))
+  assert.equal(ok(await b.call({op:'sync'})).campaigns.length,0)
+  assert.equal((await b.call({op:'pause',id,home:A})).body.error,'gone')
+  assert.ok(log.some(x=>x.name==='成员1'&&x.action==='下载复盘报告'&&x.detail==='改过名字'))
+})
+
+test('邀请：链接只能用一次，限定邮箱，过期作废，库里只有哈希',async t=>{
+  const f=fixture(t),{login,api,invites,state,people}=f
+  const a=await login(A)
+  for(const allow of ['company.com','@','a b@company.com','@company'])
+    assert.equal((await a.call({op:'invite',role:'viewer',allow})).body.error,'allow',allow)
+  assert.equal((await a.call({op:'invite',role:'owner',allow:''})).body.error,'invalid')
+  const link=await invited(f,a,{role:'viewer',allow:'@Company.com'})
+  assert.match(link,/^[0-9a-f]{64}$/)
+  assert.ok(!JSON.stringify(invites).includes(link))
+  assert.deepEqual(ok(await api({op:'peek',invite:link})),{kind:'join',role:'viewer',allow:'@company.com'})
+  const form={op:'accept',invite:link,name:'小林',email:'Lin@company.com',password:good}
+  for(const [change,error] of [[{email:'lin@other.com'},'mismatch'],[{email:'lin@evil-company.com'},'mismatch'],[{email:'x'},'email'],
+    [{password:'short'},'password'],[{password:'长'.repeat(25)},'password'],[{name:''},'name'],[{name:'<b>'},'name'],
+    [{invite:'0'.repeat(64)},'invite'],[{invite:link.slice(1)},'invite'],[{invite:null},'invite']])
+    assert.equal((await api({...form,...change})).body.error,error)
+  assert.deepEqual(state.admin,[])
+  // Role and approval come from the invite, never from the form.
+  const both=await Promise.all([api({...form,role:'admin',allow:''}),api(form)])
+  assert.deepEqual(both.map(x=>x.status).sort(),[200,400])
+  assert.equal(state.admin.filter(m=>m==='POST').length,1)
+  const lin=[...people.values()].find(m=>m.name==='小林')
+  assert.deepEqual([lin.role,lin.email],['viewer','lin@company.com'])
+  assert.equal((await api(form)).body.error,'invite')
+  assert.equal(ok(await api({op:'login',email:'lin@company.com',password:good})).me.role,'viewer')
+  const late=await invited(f,a)
+  state.now+=7*24*60*minute
+  assert.equal((await api({...form,invite:late,email:'b@b.com'})).body.error,'invite')
+  const again=await login(A),spare=await invited(f,again)
+  const listed=ok(await again.call({op:'team'}))
+  assert.ok(!JSON.stringify(listed).includes(spare)&&!/session_hash/.test(JSON.stringify(listed)))
+  ok(await again.call({op:'revoke',id:listed.invites[0].id}))
+  assert.equal((await api({op:'peek',invite:spare})).body.error,'invite')
+})
+
+test('注册中途失败会清掉刚建的账号，链接还能再用',async t=>{
+  const f=fixture(t),{login,api,state,people}=f
+  const link=await invited(f,await login(A)),form={op:'accept',invite:link,name:'小周',email:'zhou@b.com',password:good}
+  assert.equal((await api({...form,email:'test1@example.invalid'})).body.error,'taken')
+  state.failInsert='st_members'
+  assert.equal((await api(form)).status,400)
+  assert.deepEqual(state.admin,['POST','POST','DELETE'])
+  state.failInsert=''
+  ok(await api(form))
+  assert.ok([...people.values()].some(m=>m.email==='zhou@b.com'))
+})
+
+test('停用成员：马上退出，私有活动暂停，共享活动继续，不能停用自己',async t=>{
+  const f=fixture(t),{login,row,run,state,api,invites,person}=f
+  const a=await login(A),b=await login(B)
+  await a.put()
+  const own=plan({name:'自己看'}),open=plan({name:'大家看'})
+  await b.start(own)
+  await b.start(open)
+  ok(await b.call({op:'share',id:open.id,shared:true}))
+  assert.equal((await a.call({op:'member',id:A,role:'viewer',active:true})).body.error,'self')
+  ok(await a.call({op:'member',id:B,role:'admin',active:true}))
+  const link=await invited(f,b)
+  ok(await a.call({op:'member',id:B,role:'admin',active:false}))
+  assert.equal(invites.length,0)
+  assert.equal((await api({op:'peek',invite:link})).body.error,'invite')
+  assert.equal((await b.call({op:'sync'})).status,401)
+  assert.equal((await api({op:'login',email:person(B).email,password:pass})).status,401)
+  assert.deepEqual(row(B).workspace.campaigns.map(c=>c.state),['paused','active'])
+  await run()
+  assert.equal(state.requests.length,1)
+  assert.deepEqual(ok(await a.call({op:'sync'})).campaigns.map(c=>c.name),['大家看'])
+  ok(await a.call({op:'pause',id:open.id,home:B}))
+})
+
+test('密码：输错太多次先锁住，改密码和重设链接都会结束旧登录',async t=>{
+  const f=fixture(t),{login,api,state,person}=f
+  const a=await login(A),b=await login(B),email=person(B).email
+  assert.equal((await b.call({op:'password',current:'wrong',next:good})).body.error,'current')
+  ok(await b.call({op:'sync'}))
+  assert.equal((await b.call({op:'password',current:pass,next:'short'})).body.error,'password')
+  const changed=await b.call({op:'password',current:pass,next:good})
+  ok(changed)
+  assert.equal((await b.call({op:'sync'})).status,401)
+  ok(await api({op:'sync'},changed.headers.get('Set-Cookie').split(';')[0]))
+  const fresh=await api({op:'login',email,password:good}),cookie=fresh.headers.get('Set-Cookie').split(';')[0]
+  const link=ok(await a.call({op:'reset',id:B})).link
+  assert.deepEqual(ok(await api({op:'peek',invite:link})).kind,'reset')
+  ok(await api({op:'accept',invite:link,password:good+'2',email:person(A).email,name:'冒充'}))
+  assert.equal(person(B).name,'成员1')
+  assert.equal((await api({op:'sync'},cookie)).status,401)
+  for(let i=0;i<5;i++)assert.equal((await api({op:'login',email,password:'guess'})).body.error,'signin')
+  assert.equal((await api({op:'login',email,password:good+'2'})).body.error,'locked')
+  // Another account still works, and the lock ends by itself.
+  await login(A)
+  state.now+=16*minute
+  ok(await api({op:'login',email,password:good+'2'}))
+})
+
+test('每月上限：全团队合计，到顶不发请求也不扣次数，调高后继续',async t=>{
+  const {login,row,run,state,team}=fixture(t)
+  const a=await login(A),b=await login(B)
+  await a.put()
+  for(const value of [0,-1,1.5,'5',1000001])assert.equal((await a.call({op:'cap',value})).body.error,'cap_value')
+  ok(await a.call({op:'cap',value:1}))
+  await a.start(plan({intervalMinutes:60}))
+  await b.start(plan({intervalMinutes:60}))
+  await run()
+  assert.equal(state.requests.length,1)
+  const held=[A,B].map(o=>row(o).workspace.campaigns[0]).find(c=>c.calls===0)
+  assert.equal(held.cloud.error,'team_cap')
+  assert.equal(held.state,'active')
+  await run()
+  assert.equal(state.requests.length,1)
+  assert.deepEqual(ok(await a.call({op:'sync'})).usage,{cap:1,used:1})
+  ok(await a.call({op:'cap',value:null}))
+  assert.equal(team.monthly_cap,null)
+  await run()
+  assert.equal(state.requests.length,2)
+})
+
+test('更换密钥会暂停每一位成员正在用它的活动',async t=>{
+  const {login,row,run,state}=fixture(t)
+  const a=await login(A),b=await login(B)
+  await a.put()
+  await b.start(plan())
+  await a.put('tikhub',keys[1])
+  assert.equal(row(B).workspace.campaigns[0].state,'paused')
+  await run()
+  assert.equal(state.requests.length,0)
 })
