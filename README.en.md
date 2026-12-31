@@ -8,7 +8,7 @@
 
 </div>
 
-SocialTrends is a website for checking how a social media campaign is doing. It covers rednote (小红书, Xiaohongshu), WeChat Official Accounts and X.
+SocialTrends is a platform for tracking and reviewing social media campaigns. It covers rednote (小红书, Xiaohongshu), WeChat Official Accounts and X.
 
 A product launch can put dozens of posts on several platforms at once. To see how it went, someone has to open each post and copy down the numbers. The costs sit in another spreadsheet, the comments have to be read separately, and at the end it all has to be turned into a report.
 
@@ -94,11 +94,17 @@ Below are the alerts, with problems on the left and good news on the right. Each
 
 ![Alerts, with problems on the left and good news on the right](docs/images/alerts.webp)
 
-### Posts found by keyword
+### Organic posts (自来水)
 
-A team site can search for public posts with the keywords you set. The results are listed on the home page and in Manage. Press 加入跟踪 (Track) to start collecting data for a post, or 忽略 (Ignore) to remove it from the list.
+自来水, literally "tap water", is Chinese internet slang for people who talk about a product without being paid. A team site can search for public posts with the keywords you set. The results are listed on the home page and in Manage, and a person decides what each one is.
 
-![Posts found by keyword, each with a button to track or ignore it](docs/images/found.webp)
+- **认领自来水 (Claim as organic)** starts tracking the post and counts it towards the number of organic posts, their views and their share of total exposure.
+- **只跟踪 (Track only)** starts tracking the post and leaves its type as unconfirmed.
+- **忽略 (Ignore)** removes it from the list.
+
+You can also set the type to 自来水 for posts you add by hand or import from a table.
+
+![Organic posts, each with buttons to claim, track or ignore it](docs/images/found.webp)
 
 ### Post trends
 
@@ -321,7 +327,7 @@ Do not commit collection plans, exported tables or API keys to the repository.
 | --- | --- |
 | 宣发总览 | Campaign overview |
 | 监测提醒，要处理，好消息 | Alerts, to deal with, good news |
-| 找到的新帖，加入跟踪，忽略 | Posts found, track, ignore |
+| 自来水，认领自来水，只跟踪，忽略 | Organic posts, claim as organic, track only, ignore |
 | 帖子趋势 | Post trends |
 | 官号涨粉 | Official account followers |
 | 转化数据，自动接入 | Conversions, automatic feed |
