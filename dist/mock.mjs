@@ -24,13 +24,22 @@ const messages=[
   '可以自定义常用词库吗？','本地加密的说明很清楚。','有批量导入的计划吗？','打开很快，会议中切换很方便。'
 ]
 const waves=[2,3,5,4,2,1,1,2,3,6,9,7,4,3,2,2,2,5,8,14,8,5,6,7,11,16,12,9,8,5,8,10]
+// Scripted cases for the monitoring rules, keyed by demo URL and 20-minute step.
+const cases={
+  'https://post.example/note/3':{from:31,to:45,times:5.5},       // promotion that works
+  'https://post.example/stream-1/2':{from:40,to:41,times:16},    // reads and interactions jump together
+  'https://post.example/stream-0/0':{from:65,to:78,times:3.4},   // after a large account quotes the post
+  'https://post.example/stream-1/5':{from:57,to:57,fake:8600}    // reads only
+}
 const feed=(p,index,step,t)=>{
+  const plot=cases[p.url],live=plot&&step>=plot.from&&step<=plot.to
   const before=latest(p),v=waves[step%waves.length],factor=[17,36,12,27,19,7,14,6,15,9,13,8][index%12]
-  const growth=Math.round((v+1)*(factor+1)*(1.5+Math.sin(step*0.71+index*3)*0.76))
+  const growth=Math.round((v+1)*(factor+1)*(1.5+Math.sin(step*0.71+index*3)*0.76)*(live&&plot.times||1))
   const newValues={views:growth*3,reads:growth*2,impressions:growth*5,likes:Math.round(growth*(.128+.044*Math.cos(step+index/3))),
     comments:Math.round(growth*(.014+.011*Math.sin(step*1.3)+.005*(index%3))),saves:Math.round(growth*(.08+.048*Math.sin(step*.67))),shares:Math.round(growth*.012),reposts:Math.round(growth*.041),quotes:Math.round(growth*.009),bookmarks:Math.round(growth*.037),wow:Math.round(growth*.013)}
   const s={t,source:'mock'}
   for(const k of profiles[p.platform]||['likes','comments'])s[k]=(before?.[k]??0)+newValues[k]
+  if(live&&plot.fake)s.reads+=plot.fake
   if(p.platform==='小红书'){
     // Simulated reading service returns on its own clock, independently of interactions.
     if(step%13===2&&before)delete s.reads
@@ -44,6 +53,19 @@ const feed=(p,index,step,t)=>{
     s.followers=(onX?4120:2360)+Math.floor(step*(onX?2:3)+10*Math.sin(step*.4))
   }
   return s
+}
+// Hourly API applications, starting one day before launch.
+function applications(c){
+  const points=[]
+  for(let i=-24;c.start+(i+1)*hour<=c.now;i++){
+    const clock=(((i+8)%24)+24)%24,base=clock<7?4:clock<9?9:clock<23?21:11
+    let n=base+3*Math.sin(i*1.7)
+    if(i>=0)n+=base*.7+24*Math.exp(-i/5)
+    if(i>=13)n+=16*Math.exp(-(i-13)/2)
+    if(i>=22)n+=72*Math.exp(-(i-22)/4)
+    points.push({t:c.start+i*hour,n:Math.max(0,Math.round(n))})
+  }
+  return points
 }
 export function tick(c,mode='normal'){
   valid(c.source==='mock','手动刷新只适用于模拟活动，请先切换到示例。')
@@ -70,6 +92,7 @@ export function tick(c,mode='normal'){
     p.error='';p.retryAt=null;p.failures=0;ok++
   }
   c.now=t
+  if(c.conversion?.simulated)c.conversion.points=applications(c)
   if(t===c.end)c.state='ended'
   const message=`新增 ${ok} 条数据记录${failed?'，有 1 篇因查询过于频繁未更新，稍后会重试':''}${c.calls>=c.maxCalls?'，已到上限':''}`
   event(c,retry?'手动重试':failed?'部分失败':'模拟采集',message)
@@ -79,13 +102,13 @@ export function tick(c,mode='normal'){
 export function makeDemo(){
   const start=Date.UTC(2026,8,16,0)
   const c=campaign({demo:true,source:'mock',name:'Lumen Notes 新品发布',brand:'纸灯工作室',product:'Lumen Notes',
-    topic:'让会议结束在散会那一刻',brief:'发布一款虚构的 AI 会议笔记工具，观察访谈转写、会议总结与本地隐私功能引起的讨论，筛选值得二次合作的创作者。',
+    topic:'让会议结束在散会那一刻',brief:'发布一款 AI 会议笔记工具，观察访谈转写、会议总结与本地隐私功能引起的讨论，筛选值得二次合作的创作者。',
     keywords:'Lumen Notes，会议笔记，智能转写',official:'纸灯工作室',platforms:['小红书','X','公众号'],
     launch:start,finish:start+120*hour,start,end:start+168*hour,now:start-hour/3,intervalMinutes:20,windowHours:48,budget:18000,extra:900,maxCalls:6000,target:3600})
   for(const [i,[account,title,kind,cost]] of demoPosts.entries()){
     const platform=c.platforms[0],published=start+Math.floor(i*1.35)*hour
     register(c,{platform,url:'https://post.example/note/'+(i+1),account,title,kind,cost,published,
-      deal:kind==='paid'?'图文测评':kind==='partner'?'产品试用':'',...i===2?{boost:650,boostFrom:start+10*hour,boostTo:start+15*hour}:{}},published)
+      deal:kind==='paid'?'图文测评':kind==='partner'?'产品试用':'',...i===2?{boost:650,boostFrom:start+10*hour,boostTo:start+15*hour}:i===1?{boost:800,boostFrom:start+8*hour,boostTo:start+13*hour}:{}},published)
   }
   const angle={
     X:['Meet Lumen Notes. A meeting ends when the call ends.','I tested speaker labels on a three-person interview','Turning a voice memo into a shared checklist','My first bilingual meeting with Lumen Notes','Can a notebook remember the decisions, not just the words?','Where should an AI notebook keep the audio?'],
@@ -97,6 +120,7 @@ export function makeDemo(){
       register(c,{platform,url:`https://post.example/stream-${j}/${i}`,account,title,kind,cost:cost?cost-200*j:null,deal:cost?'联合首测':'',published,boost:!j&&i===0?750:null},published)
     }
   }
+  c.conversion={name:'API 申请量',simulated:true,points:[]}
   event(c,'创建示例','Demo Data · 合成活动',start)
   for(let i=0;i<79;i++){
     tick(c,i===9||i===21?'fail':'normal')
@@ -104,6 +128,9 @@ export function makeDemo(){
   }
   c.posts.forEach((p,i)=>feedback(p,messages[(2*i+1)%messages.length],p.published+hour,'intro'))
   c.posts[1].feedback[0].irony=true
+  const mention=(url,h,data)=>{c.posts.find(p=>p.url===url).mentions=[{id:'demo-'+h,t:start+h*hour,kind:'引用',...data}]}
+  mention('https://post.example/stream-0/0',21.5,{account:'@mira_builds',followers:1280000,tone:'正向',text:'用了一周，终于有个会议工具能记住谁答应了要做什么。'})
+  mention('https://post.example/stream-0/5',15,{account:'@privacy_owen',followers:326000,tone:'负向',text:'演示不错，但整篇没说录音会在服务器上存多久，这一点得讲清楚。'})
   for(const [i,p] of c.posts.entries()){
     p.feedback.forEach((f,j)=>{f.likes=(i*5+j*3)%37})
   }

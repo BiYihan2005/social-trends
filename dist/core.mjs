@@ -96,6 +96,11 @@ export function delta(p,i,k,c){
   if(b&&k==='reads'&&bucket(c,measuredAt(b,k))!==bucket(c,b.t))return null
   return difference(a,b,k,c)
 }
+// Increments with the two real observation times behind each one. Gaps stay null.
+export function increments(c,p,k){
+  const rows=metricSamples(p,k)
+  return rows.slice(1).map((s,i)=>({from:measuredAt(rows[i],k),to:measuredAt(s,k),key:bucket(c,measuredAt(s,k)),n:difference(rows[i],s,k,c)}))
+}
 export function observations(p,k,c){
   const samples=metricSamples(p,k),i=samples.length-1,b=last(samples),a=samples[i-1]
   if(!b||b[k]==null)return '还没有这项数据'

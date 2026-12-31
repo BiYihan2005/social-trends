@@ -1,54 +1,103 @@
-import {hosted,account,cloudBar} from './cloud.mjs'
+import {hosted,account,cloudBar,visibility,readOnly} from './cloud.mjs'
 import {nextAction,byline} from './guide.mjs'
 import {bucket,clock,status,latest,last,metrics,kinds,windowEnd,fmt,money,costs,spend,label,sum,cohort,iso,ranking} from './core.mjs'
 import {btn,small,esc as h,select,hint,icon,empty,table,badge,box,actionIcon} from './ui.mjs'
 import {cloudMode,flags,stateBadge,tasks,postView,effects,reportView,discussion,overview} from './views.mjs'
+import {signals,bj} from './signals.mjs'
+import {channelTag,channelClass,signalBoard,signalBanner,signalTags,mentionBox} from './alerts.mjs'
+import {conversionPage,conversionBox} from './conversion.mjs'
 import {plot,fanPlot,plotStyle,bindPlots} from './plot.mjs'
 import {lanes,facts,fanRange} from './channels.mjs'
 
-export {bindPlots}
-export const bj=t=>t==null?'—':iso(t+28800000).slice(5,16).replace('-','/').replace('T',' ')
+export {bindPlots,bj}
 const latestTime=ps=>Math.max(0,...ps.map(p=>latest(p)?.t||0))||null
 const rawTime=t=>t==null?'—':iso(t+28800000).slice(0,16).replace('T',' ')
 const platforms=c=>[...new Set(['X','公众号','小红书',...c.platforms])].filter(p=>c.platforms.includes(p))
 const postsByTime=c=>[...c.posts].sort((a,b)=>(b.published??-1)-(a.published??-1)||a.registered-b.registered||a.id.localeCompare(b.id))
-const channelTag=k=>`<span class="channel ch${['X','公众号','小红书','微博'].indexOf(k)}">${h(k)}</span>`
-const button=(a,t,sel=false)=>small(a,t,'',sel?'on':'')
+const button=(a,t,sel=false,symbol='')=>btn(a,t,symbol,'small'+(sel?' on':''),`aria-pressed="${sel}"`)
+const platformButton=(c,k,sel)=>button('platform:'+c.platforms.indexOf(k),k,sel).replace('class="small','class="small '+channelClass(k))
 const amount=(k,n,note='')=>`<div class="amount"><small>${h(k)}</small><strong>${h(n)}</strong>${note?`<small>${h(note)}</small>`:''}</div>`
 const rate=n=>n==null?'—':fmt(n)+'%'
-const modes=(c,s)=>`<div class="picks">${button('mode:total','累计',s.mode==='total')}${button('mode:delta','每 '+c.intervalMinutes+' 分钟新增',s.mode==='delta')}</div>`
+const modes=(c,s)=>`<div class="seg">${button('mode:total','累计',s.mode==='total')}${button('mode:delta','每 '+c.intervalMinutes+' 分钟新增',s.mode==='delta')}</div>`
 function platformBar(c,s,all=true){
-  return `<div class="picks">${all?button('all','全部',s.all):''}${platforms(c).map(k=>button('platform:'+c.platforms.indexOf(k),k,(!all||!s.all)&&s.platform===k)).join('')}</div>`
+  return `<div class="picks">${all?button('all','全部',s.all):''}${platforms(c).map(k=>platformButton(c,k,(!all||!s.all)&&s.platform===k)).join('')}</div>`
 }
-function wave(){
-  // Procedural line field. No remote assets, fonts or embedded data.
-  const paths=Array.from({length:48},(_,i)=>{
-    const x=i/47
-    return `<path d="M-15 ${128+18*x} Q84 ${170-92*x} 175 ${92-55*x} C260 ${21-69*x} 344 ${164+30*x} 430 ${94-64*x} Q504 ${22-22*x} 600 ${54+83*x}"/>`
-  }).join('')
-  return `<svg class="wave" aria-hidden="true" viewBox="0 0 580 180" preserveAspectRatio="none"><defs><linearGradient id="ocean"><stop stop-color="#89bcff" stop-opacity="0"/><stop offset=".38" stop-color="#658fed"/><stop offset=".82" stop-color="#73e5e0"/><stop offset="1" stop-color="#74a5ff"/></linearGradient></defs><g fill="none" stroke="url(#ocean)" stroke-width=".8" opacity=".74">${paths}</g></svg>`
+// Every line is one post, counted from the moment it went out, on one linear scale.
+function burst(c,ps,label){
+  const rows=ps.map(p=>{
+    const points=(lanes(c,p).find(l=>l.label===label)?.points??[]).filter(v=>v.n!=null)
+    const from=p.published??points[0]?.t
+    return {p,points:points.map(v=>({x:Math.max(0,v.t-from),n:v.n}))}
+  }).filter(r=>r.points.length>1).sort((a,b)=>last(b.points).n-last(a.points).n)
+  if(!rows.length)return ''
+  const wide=Math.max(1,...rows.map(r=>last(r.points).x)),high=Math.max(1,last(rows[0].points).n)
+  const x=v=>+(100*v/wide).toFixed(2),y=n=>+(100-92*n/high).toFixed(2)
+  const line=r=>r.points.map((v,i)=>(i?'L':'M')+x(v.x)+' '+y(v.n)).join('')
+  const top=rows[0]
+  return `<div class="burst"><div class="burstplot"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="burstline"><stop stop-color="#7aa2ff" stop-opacity=".25"/><stop offset=".55" stop-color="#8fb4ff"/><stop offset="1" stop-color="#8ff5d8"/></linearGradient>
+    <linearGradient id="burstfill" x2="0" y2="1"><stop stop-color="#7ce9d0" stop-opacity=".34"/><stop offset="1" stop-color="#6d8dff" stop-opacity="0"/></linearGradient></defs>
+    <path d="M0 100L${line(top).slice(1)}L${x(last(top.points).x)} 100Z" fill="url(#burstfill)"/>
+    ${[...rows].reverse().map(r=>`<path d="${line(r)}" fill="none" stroke="url(#burstline)" stroke-width="${r===top?3:1.6}" opacity="${r===top?1:.62}" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('')}</svg>
+    ${rows.map((r,i)=>{
+      const end=last(r.points),name=(r.p.account||'博主待确认')+' '+fmt(end.n)
+      return `<button type="button" class="spot ${i?'':'top'} ${x(end.x)<45?'left':''}" data-act="post:${r.p.id}" style="left:${x(end.x)}%;top:${y(end.n)}%" aria-label="${h(name+' 次'+label+'，查看帖子')}"><span>${h(r.p.account||'博主待确认')} <b>${fmt(end.n)}</b></span></button>`
+    }).join('')}</div><small>每条线是一篇帖子的${h(label)}，从发布那一刻画起。点圆点可以打开帖子。</small></div>`
 }
-function home(c,s,all){
-  const platform=s.platform
-  const ps=c.posts.filter(p=>p.platform===platform)
-  const current=cohort(c,ps)
-  const fs=current.filter(p=>p.samples.length).map(p=>facts(c,p))
-  const reachLabel=fs.find(f=>f.reach!=null)?.reachLabel||facts(c,{platform,samples:[]}).reachLabel
-  const scope=fs.filter(f=>f.reachLabel===reachLabel&&f.reach!=null)
-  const paired=scope.filter(f=>f.total>0&&f.reach>0)
-  const spreadLabel=fs.find(f=>f.spread!=null)?.spreadLabel||facts(c,{platform,samples:[]}).spreadLabel
-  const paid=paired.length?1000*sum(paired.map(f=>f.total))/sum(paired.map(f=>f.reach)):null
-  const {known,missing}=costs(c)
-  const topicOptions=Object.fromEntries(all.map(item=>[item.id,item.name+(item.source==='mock'?' · Demo Data':'')]))
-  const counts=platforms(c).map(k=>`<span>${h(k)} <b>${c.posts.filter(p=>p.platform===k&&p.published!=null&&p.published<=clock(c)).length}</b></span>`).join('')
-  const reach=sum(scope.map(f=>f.reach))
+// How far the monitoring window has run.
+const ring=(c,ended,symbol)=>`<span class="crest" style="--done:${ended?100:Math.max(2,Math.min(100,100*(clock(c)-c.start)/(c.end-c.start||1))).toFixed(1)}%">${icon(symbol,21)}</span>`
+// One platform's figures for the current period. Reach keeps the name the platform gives it.
+function tally(c,platform){
+  const ps=c.posts.filter(p=>p.platform===platform),none=facts(c,{platform,samples:[]}),finite=Number.isFinite
+  const fs=cohort(c,ps).filter(p=>p.samples.length).map(p=>facts(c,p))
+  const reachLabel=fs.find(f=>f.reach!=null)?.reachLabel||none.reachLabel
+  const spreadLabel=fs.find(f=>f.spread!=null)?.spreadLabel||none.spreadLabel
+  const scope=fs.filter(f=>f.reachLabel===reachLabel&&f.reach!=null),paired=scope.filter(f=>f.total>0&&f.reach>0)
   const fallback=fs.every(f=>f.reach==null)&&fs.some(f=>f.likes!=null)
-  return `<section class="leadboard">${wave()}<div class="leadtitle"><h1>宣发总览</h1>${select('campaign',topicOptions,c.id,'aria-label="切换宣发主题"')}</div>
-    <div class="bigvalue">${fmt(fallback?sum(fs.map(f=>f.likes).filter(Number.isFinite)):reach)}<span>${h(platform)} · ${fallback?'点赞':h(reachLabel)}</span></div>
-    <div class="picks">${platforms(c).map(k=>button('platform:'+c.platforms.indexOf(k),k,k===platform)).join('')}<small>本期有数据 ${fallback?fs.filter(f=>f.likes!=null).length:scope.length}/${ps.length} 帖</small></div>
-    <div class="leadstats">${amount('总'+spreadLabel,fmt(sum(fs.filter(f=>f.spreadLabel===spreadLabel).map(f=>f.spread).filter(Number.isFinite))),platform+' · 本期')}
-    ${amount('总成本',money(known),missing?'全平台 · '+missing+' 篇待补费用':'全平台')}
-    ${amount('总 CPM',money(paid),platform+' · '+paired.length+' 篇计入')}<div class="amount counts"><small>已发布帖子</small><div>${counts}</div></div></div></section>
+  const acts=fs.flatMap(f=>[f.likes,f.comments,f.spread,f.extra]).filter(finite),fees=ps.map(spend).filter(n=>n!=null)
+  return {platform,ps,reachLabel,spreadLabel,paired,fallback,label:fallback?platform==='公众号'?'赞':'点赞':reachLabel,
+    shown:sum(fallback?fs.map(f=>f.likes).filter(finite):scope.map(f=>f.reach)),
+    counted:fallback?fs.filter(f=>f.likes!=null).length:scope.length,
+    spread:sum(fs.filter(f=>f.spreadLabel===spreadLabel).map(f=>f.spread).filter(finite)),
+    acts:acts.length?sum(acts):null,cost:fees.length?sum(fees):null,
+    cpm:paired.length?1000*sum(paired.map(f=>f.total))/sum(paired.map(f=>f.reach)):null}
+}
+const released=(c,ps)=>ps.filter(p=>p.published!=null&&p.published<=clock(c)).length
+// Costs add up across platforms. Reads, impressions and views do not, so they stand side by side.
+function everyPlatform(c){
+  const rows=platforms(c).map(k=>tally(c,k)),{known,missing}=costs(c),extra=c.extra??0
+  const part=(key)=>{const list=c.posts.map(p=>p[key]).filter(n=>n!=null);return list.length?sum(list):null}
+  const acts=rows.map(r=>r.acts).filter(n=>n!=null),share=n=>known>0?Math.round(100*n/known)+'%':'—'
+  const pieces=[...rows.filter(r=>r.cost>0).map(r=>[r.platform,r.cost,channelClass(r.platform)]),...extra>0?[['其他',extra,'other']]:[]]
+  const left=c.budget>0?c.budget-known:null
+  return `<div class="leadmain total"><div class="leadnumber"><span>总成本</span><div class="bigvalue">${money(known)}</div>
+    <small>${rows.length} 个平台，已发布 ${released(c,c.posts)} 篇${missing?'，'+missing+' 篇待补费用':''}</small>
+    ${left==null?'':`<small>计划预算 ${money(c.budget)}，${left<0?'超出 '+money(-left):'还剩 '+money(left)}</small>`}</div>
+    <div class="split">${pieces.length?`<p class="splitnote">各平台花了多少${extra>0?'，灰色是不分平台的其他成本':''}</p><div class="splitbar" role="img" aria-label="${h('成本构成：'+pieces.map(([k,n])=>k+' '+money(n)).join('，'))}">${pieces.map(([k,n,cl])=>`<i class="${cl}" style="flex:${n} 0 0" title="${h(k+' '+money(n))}"></i>`).join('')}</div>`:''}
+    <div class="outlets">${rows.map(r=>`<button type="button" class="outlet ${channelClass(r.platform)}" data-act="platform:${c.platforms.indexOf(r.platform)}"><span class="outletname">${h(r.platform)}<small>${r.ps.length} 篇</small></span>
+      <span class="outletreach"><b>${fmt(r.shown)}</b><small>${h(r.label)}${r.counted<r.ps.length?'，'+r.counted+' 篇有数据':''}</small></span>
+      <span class="outletline"><small>成本</small><b>${money(r.cost)}</b><small>${r.cost==null?'':share(r.cost)}</small></span>
+      <span class="outletline"><small>每千次${h(r.reachLabel)}成本</small><b>${money(r.cpm)}</b></span>
+      <span class="outletline"><small>互动</small><b>${fmt(r.acts)}</b></span></button>`).join('')}</div></div></div>
+    <div class="leadstats">${amount('合作费',money(part('cost')),'付给博主的费用')}${amount('投流费',money(part('boost')),'额外买的流量')}${amount('其他成本',money(extra),'不分平台')}
+    ${amount('总互动',fmt(acts.length?sum(acts):null),'点赞、评论、转发分享和收藏')}</div>`
+}
+function onePlatform(c,platform){
+  const r=tally(c,platform)
+  return `<div class="leadmain"><div class="leadnumber"><span>${h(platform)} · ${h(r.label)}</span>
+    <div class="bigvalue">${fmt(r.shown)}</div>
+    <small>本期有数据 ${r.counted}/${r.ps.length} 帖</small></div>${burst(c,r.ps,r.label)}</div>
+    <div class="leadstats">${amount('总'+r.spreadLabel,fmt(r.spread),platform+' · 本期')}
+    ${amount(platform+'成本',money(r.cost),'全部平台 '+money(costs(c).known))}
+    ${amount('总 CPM',money(r.cpm),platform+' · '+r.paired.length+' 篇计入')}${amount('已发布帖子',released(c,r.ps)+' 篇','全部平台 '+released(c,c.posts)+' 篇')}</div>`
+}
+const wholeView=(c,s)=>s.all&&platforms(c).length>1
+function home(c,s,all){
+  const whole=wholeView(c,s)
+  const topicOptions=Object.fromEntries(all.map(item=>[item.id,item.name+(item.source==='mock'?' · Demo Data':'')]))
+  return `<section class="leadboard"><i class="glow" aria-hidden="true"></i><div class="leadtitle"><h1>宣发总览</h1>${select('campaign',topicOptions,c.id,'aria-label="切换宣发主题"')}<div class="picks">${platforms(c).length>1?button('all','全部',whole):''}${platforms(c).map(k=>platformButton(c,k,!whole&&k===s.platform)).join('')}</div></div>
+    ${whole?everyPlatform(c):onePlatform(c,s.platform)}</section>
+    ${signalBoard(c)}
     ${cloudBar()}
     <div class="sectionline topichead"><h2>宣发主题</h2><div class="actions flow">${btn('enter','体验示例 Campaign','play')}${btn('create','创建我的 Campaign','add','primary')}</div></div>
     <div class="topics">${all.map(item=>{
@@ -56,18 +105,18 @@ function home(c,s,all){
       const title=cloudMode(item)&&!item.cloud?'未启动':ended?'已结束':item.state==='paused'?'已暂停':
         cloudMode(item)?status(item)==='waiting'?'待开始':item.cloud.nextAt==null?'暂无采集计划':'进行中':item.posts.some(p=>p.samples.length||p.published!=null&&p.published<=clock(item))?'进行中':'待发布'
       const time=item.cloud?.lastAt??latestTime(item.posts)
-      return `<button class="topiccard ${item===c?'chosen':''}" data-act="open:${item.id}"><span class="crest">${icon(ended?'posts':'chart',23)}</span><span class="topicname"><b>${h(item.name)}</b>${flags(item)}<small>${time?'最后更新 '+bj(time):'还没有采集记录'} · ${item.posts.length} 篇帖子</small></span>${badge(title,title==='进行中'?'good':'')}${icon('down')}</button>`
+      return `<button class="topiccard ${item===c?'chosen':''}" data-act="open:${item.id}">${ring(item,ended,ended?'posts':'chart')}<span class="topicname"><b>${h(item.name)}</b><small>${time?'最后更新 '+bj(time):'还没有采集记录'} · ${item.posts.length} 篇帖子${item.cloud?' · '+h(visibility(item)):''}</small><span class="topictags">${badge(title,title==='进行中'?'good':'')}${flags(item)}</span></span>${icon('go')}</button>`
     }).join('')}
-    <button class="topiccard past" data-act="recap"><span class="crest">${icon('posts',23)}</span><span class="topicname"><b>${h(c.name)} · 历史复盘</b><small>平台分析、投放效果、评论与结案报告</small></span>${icon('down')}</button></div>
-    ${hint('总成本汇总所有平台已填的费用。总 CPM 是当前平台每千次曝光、阅读或浏览的费用，三种数据分开算。只计入费用和对应次数都大于 0 的帖子。')}`
+    <button class="topiccard past" data-act="recap"><span class="crest">${icon('posts',21)}</span><span class="topicname"><b>历史复盘</b><small>${h(c.name)}</small><span class="topictags">${['平台分析','投放效果','评论','结案报告'].map(k=>badge(k)).join('')}</span></span>${icon('go')}</button></div>
+    ${hint('总成本是所有平台的合作费、投流费，加上其他成本，没填的费用不算在内。阅读、曝光和浏览的意思不一样，所以分平台列出来，不加成一个数。每千次成本只计入费用和对应次数都大于 0 的帖子。')}`
 }
 const refresh=c=>cloudMode(c)?account.ready?small('sync','同步','sync'):'':c.source==='mock'?btn('refresh','模拟刷新','sync','small',status(c)==='active'?'':'disabled'):small('import','导入 CSV','source')
 function header(c,s){
   const canAdd=s.page!=='manage'&&c.state==='active'&&status(c)!=='ended'&&
     !(s.page==='trends'&&c.source==='api'&&!c.posts.length)
-  return `<div class="sectionline">${btn('backhome','返回宣发总览','','link')}<div class="actions flow">${flags(c)}${stateBadge(c)}</div></div>
+  return `<div class="sectionline">${btn('backhome','返回宣发总览','back','link')}<div class="actions flow">${c.cloud?`<small>${h(visibility(c))}</small>`:''}${flags(c)}${stateBadge(c)}</div></div>
   <div class="sectionline inside"><h1>${h(c.name)}</h1><div class="actions flow">${s.page==='manage'?small('list','切换主题'):refresh(c)+small('manage','管理本期')}${canAdd?small('add','添加帖子','add','primary'):''}</div></div>
-  <div class="sectionline subnav"><div class="picks">${button('topicpage','帖子趋势',['trends','detail'].includes(s.page))}${button('fans','官号涨粉',s.page==='fans')}</div>${small('recap','传播复盘','posts',s.page==='recap'?'on':'')}</div>`
+  <div class="tabs">${button('topicpage','帖子趋势',['trends','detail'].includes(s.page),'rise')}${button('fans','官号涨粉',s.page==='fans','people')}${c.conversion?button('conversions','转化数据',s.page==='conversions','chart'):''}${button('recap','传播复盘',s.page==='recap','posts')}</div>`
 }
 function notice(c,p){
   if(cloudMode(c)&&!c.cloud)return '尚未启动采集'
@@ -78,17 +127,18 @@ function notice(c,p){
   if(p.published>clock(c))return '等待发布'
   return ''
 }
+const avatar=p=>`<span class="avatar ${channelClass(p.platform)}" aria-hidden="true">${h([...String(p.account||'？').replace(/^@/,'')][0]||'？')}</span>`
 function trends(c,s){
-  const ps=postsByTime(c).filter(p=>s.all||p.platform===s.platform)
+  const ps=postsByTime(c).filter(p=>s.all||p.platform===s.platform),found=signals(c)
   return `<div class="sectionline selectors">${platformBar(c,s)}${modes(c,s)}</div>
     ${hint(s.mode==='total'?'虚线连接的两次记录间隔异常，或来自不同的数据源，无法判断中间的涨势。':'新增 = 这次的累计数 − 上次的累计数。中途漏了记录、两次记录间隔异常、累计数下降或换了数据来源时，这一段留空。')}
     <div class="postgrid">${ps.map(p=>{
       const f=facts(c,p),wait=notice(c,p)
-      return `<article class="postcard" tabindex="0" data-id="${p.id}"><div class="sectionline"><b>${h(p.account||'博主待确认')}</b>${channelTag(p.platform)}</div>
-        <h3>${h(label(p))}</h3><div class="sectionline postdate"><small>${bj(p.published)} 发布</small>
+      return `<article class="postcard" tabindex="0" data-id="${p.id}"><div class="poster">${avatar(p)}<div><b>${h(p.account||'博主待确认')}</b><small>${bj(p.published)} 发布</small></div><div class="actions">${signalTags(found,p)}${channelTag(p.platform)}</div></div>
+        <div class="posttitle"><h3>${h(label(p))}</h3>
         ${p.platform==='公众号'&&s.mode==='total'?`<strong>分享率 ${rate(f.rate)}</strong>`:''}</div>
         ${plot(c,p,s.mode,true)}
-        <div class="sectionline footnote"><small>${h(wait||'更新 '+bj(f.at||f.readAt))}</small>${btn('post:'+p.id,'查看单帖','','link')}</div></article>`
+        <div class="sectionline footnote"><small>${h(wait||'更新 '+bj(f.at||f.readAt))}</small>${btn('post:'+p.id,'查看单帖','','link more')}</div></article>`
     }).join('')||empty(c.posts.length?'这个平台暂时没有帖子。':c.source==='mock'?'点「添加帖子」登记第一篇模拟原帖。':cloudMode(c)?'添加原帖并确认开始采集后，趋势图会随数据更新。':'导入后，每篇帖子会在这里显示一张趋势图。')}</div>`
 }
 function priority(f){return f.tone==='负向'||f.irony||f.topics.includes('隐私')?2:1}
@@ -116,18 +166,20 @@ function single(c,s){
   const reading=p.platform==='小红书'&&f.reachLabel==='阅读'?(f.readAt?'阅读量单独查询，最近一次在 '+bj(f.readAt)+'。'+(f.at>f.readAt?'点赞和分享的更新时间比阅读量晚。':''):'暂时没有阅读量。分享和点赞会单独更新。'):''
   const slots=[['合作费',money(f.fee)],p.platform==='公众号'?['分享率',rate(f.rate)]:['投流费',money(f.boost)],['每千次'+f.reachLabel+'成本',money(f.cpm)],[f.reachLabel,fmt(f.reach)],[f.spreadLabel,fmt(f.spread)],['点赞',fmt(f.likes)],[f.extraLabel,fmt(f.extra)],['评论',fmt(f.comments)]]
   return `<div class="navigatePost" ${ps.length===1?'hidden':''}>${jump(index-1,'上一帖')}${select('singlePost',menu,p.id,'aria-label="切换帖子"')}${jump(index+1,'下一帖')}</div>
-  <article class="box single"><div class="sectionline"><div class="actions">${channelTag(p.platform)}<b>${h(p.account||'博主待确认')}</b></div>${c.source==='mock'?btn('link:'+p.id,'原帖 · 模拟','','link'):`<a href="${h(p.url)}" target="_blank" rel="noopener noreferrer">原帖</a>`}</div>
-  <h1>${h(label(p))}</h1><small>${bj(p.published)} 发布　${bj(f.at||f.readAt)} 更新　${h(kinds[p.kind])}　${h(p.deal)}</small>
+  ${signalBanner(c,p)}
+  <article class="box single"><div class="poster">${avatar(p)}<div><b>${h(p.account||'博主待确认')}</b><small>${bj(p.published)} 发布</small></div>${channelTag(p.platform)}${c.source==='mock'?btn('link:'+p.id,'原帖 · 模拟','','link'):`<a href="${h(p.url)}" target="_blank" rel="noopener noreferrer">原帖</a>`}</div>
+  <h1>${h(label(p))}</h1><small>${bj(f.at||f.readAt)} 更新　${h(kinds[p.kind])}　${h(p.deal)}</small>
   ${notice(c,p)?`<div class="notice">${h(notice(c,p))}</div>`:''}
   <div class="postfacts">${slots.map(a=>amount(...a)).join('')}</div>${reading?hint(reading):''}</article>
   ${box('传播趋势',plot(c,p,s.mode)+`<div class="sectionline footnote"><small>北京时间 · 每 ${c.intervalMinutes} 分钟一组 · 截止 ${bj(windowEnd(c,p))}</small>${small('samples:'+p.id,'查看每次记录')}</div>`,modes(c,s))}
+  ${mentionBox(c,p)}
   ${comments(p)}`
 }
 function fansPage(c,s){
   const eligible=platforms(c).filter(pl=>['X','小红书'].includes(pl)||c.posts.some(p=>p.platform===pl&&p.samples.some(v=>v.followers!=null)))
   const name=eligible.includes(s.fan)?s.fan:eligible[0]
   const rows=fanRange(c,name)
-  return `<div class="picks selectors">${eligible.map(k=>button('fan:'+c.platforms.indexOf(k),k,name===k)).join('')}</div>
+  return `<div class="picks selectors">${eligible.map(k=>button('fan:'+c.platforms.indexOf(k),k,name===k).replace('class="small','class="small '+channelClass(k))).join('')}</div>
     ${rows.map(g=>box(g.account+' · '+name,`<div class="fanwindow">涨粉统计时段　<b>${bj(g.start)} 至 ${bj(g.end)}</b></div>
     ${hint('从本平台第一篇帖子发布起，算到最后一篇发布后 '+c.windowHours+' 小时。只统计活动监测期内的变化。')}
     <div class="postfacts fans">${amount('首次记录',fmt(g.first))}${amount('最新记录',fmt(g.last))}${amount('粉丝净增',fmt(g.change))}</div>
@@ -141,10 +193,11 @@ function management(c,s){
   const schedule=cloud?'计划每 '+c.intervalMinutes+' 分钟查一次，每篇帖子从发布起最多跟踪 '+c.windowHours+' 小时。保存前请核对要查的帖子和请求次数上限。':
     '按 '+c.intervalMinutes+' 分钟划分时段，每篇帖子从发布起最多跟踪 '+c.windowHours+' 小时。'+(c.source==='mock'?'每点一次「模拟刷新」，时间往前走一个时段。':c.source==='api'?'请到电脑助手里启动采集。':'导入新的 CSV 表格后，数据才会更新。')
   return `<div class="sectionline selectors"><h2>管理本期</h2>${edit}</div>
-  <div class="management">${box('添加帖子',c.state!=='active'||status(c)==='ended'?hint(cloud?ended?'本期已结束，可查看已有结果并导出复盘。':'本期已暂停，请恢复后再添加帖子。':'本期已停止监测，已登记的费用和时间仍可修改。'):`<form id="inlinePost"><label class="field">原帖链接<input type="url" name="quick" required placeholder="粘贴公众号、小红书或 X 原帖链接" maxlength="2048"></label>
+  <div class="management">${readOnly()?'':box('添加帖子',c.state!=='active'||status(c)==='ended'?hint(cloud?ended?'本期已结束，可查看已有结果并导出复盘。':'本期已暂停，请恢复后再添加帖子。':'本期已停止监测，已登记的费用和时间仍可修改。'):`<form id="inlinePost"><label class="field">原帖链接<input type="url" name="quick" required placeholder="粘贴公众号、小红书或 X 原帖链接" maxlength="2048"></label>
   <div class="fields"><label class="field">博主合作费<input type="number" name="fee" min="0" step="0.01" placeholder="选填，元"></label><label class="field">投流费<input type="number" name="boost" min="0" step="0.01" placeholder="选填，元"></label></div>
   <div id="quickSum" class="hint">本帖合计　—</div><button type="submit" class="primary">确认平台与发布时间</button></form>`+hint(schedule))}
-  ${box('本期帖子 · '+c.posts.length,`<div class="managed">${postsByTime(c).map(p=>`<button data-act="${cloud&&ended?'post':'editpost'}:${p.id}">${channelTag(p.platform)}<span>${h(p.account||label(p))}<small>${h(kinds[p.kind])} · 截止 ${bj(windowEnd(c,p))}</small></span><b>${money(spend(p))}</b></button>`).join('')||empty('暂无帖子')}</div>`,'')}</div>
+  ${box('本期帖子 · '+c.posts.length,`<div class="managed">${postsByTime(c).map(p=>`<button data-act="${readOnly()||cloud&&ended?'post':'editpost'}:${p.id}">${channelTag(p.platform)}<span>${h(p.account||label(p))}<small>${h(kinds[p.kind])} · 截止 ${bj(windowEnd(c,p))}</small></span><b>${money(spend(p))}</b></button>`).join('')||empty('暂无帖子')}</div>`,'')}</div>
+  ${conversionBox(c)}
   ${tasks(c,s)}`
 }
 function insight(c,s){
@@ -175,17 +228,16 @@ function insight(c,s){
 function recap(c,s){
   const menu=['平台分析','帖子明细','评论反馈','投放效果','复盘报告']
   const view=[()=>insight(c,s)+overview(c,s),()=>postView(c,s),()=>discussion(c,s),()=>effects(c,s),()=>reportView(c)]
-  return `<div class="sectionline selectors"><div class="picks">${menu.map((k,i)=>button('tab:'+i,k,s.tab===i)).join('')}</div></div>
-  ${s.tab===4?'':platformBar(c,s,false)}
+  return `<div class="sectionline selectors"><div class="seg">${menu.map((k,i)=>button('tab:'+i,k,s.tab===i)).join('')}</div>${s.tab===4?'':platformBar(c,s,false)}</div>
   ${s.tab===1||s.tab===2?`<input aria-label="搜索" type="search" id="findRows" placeholder="搜索博主、标题或评论">`:''}
   <div class="stack">${view[s.tab]()}</div>`
 }
 export function renderMonitor(c,s,all){
-  const newest=latestTime(c.posts.filter(p=>s.page==='detail'?p.id===s.post:['home','recap'].includes(s.page)&&s.tab!==4||s.page==='trends'&&!s.all?p.platform===s.platform:true))
-  const screen={trends,detail:single,fans:fansPage,manage:management,recap}
+  const newest=latestTime(c.posts.filter(p=>s.page==='detail'?p.id===s.post:(s.page==='home'&&!wholeView(c,s)||s.page==='recap')&&s.tab!==4||s.page==='trends'&&!s.all?p.platform===s.platform:true))
+  const screen={trends,detail:single,fans:fansPage,manage:management,conversions:conversionPage,recap}
   const showNext=s.page==='trends'&&status(c)!=='ended'&&(status(c)!=='paused'||cloudMode(c))
   return `<style>${plotStyle}</style><div class="monitor"><header><button class="wordmark ghost" data-act="backhome"><img src="${new URL('./mark.svg',import.meta.url).href}" alt="">Social Trends</button>
-    <div class="cluster"><small>最近更新 ${bj(newest)}</small>${hosted?small('cloud',account.ready?'密钥设置':'登录','','link'):actionIcon('save','本地工作区','vault')}${small('help','新手指南','help','link')}</div></header>
+    <div class="cluster"><small>最近更新 ${bj(newest)}</small>${hosted?small('cloud',account.ready?'团队':'登录','','link'):actionIcon('save','保存我的活动','vault')}${small('help','新手指南','help','link')}</div></header>
     <main>${s.page==='home'?home(c,s,all):header(c,s)+`<div class="flowpage">${showNext?nextAction(c):''}${screen[s.page](c,s)}</div>`}</main>
-    <footer><div class="actions flow">${byline}${btn('sources','数据接入','','link')}${btn('save','工作区','','link')}${c.demo?btn('reset','重置示例','','link'):''}</div><span>${c.source==='mock'?'Demo Data · 全部为虚构模拟数据 · ':''}趋势图用北京时间，活动表单和导出用 UTC（比北京时间早 8 小时）</span></footer></div>`
+    <footer><div class="actions flow">${byline}${btn('sources','数据接入','','link')}${btn('prompts','提示词清单','','link')}${btn('save','工作区','','link')}${c.demo?btn('reset','重置示例','','link'):''}</div><span>${c.source==='mock'?'Demo Data · 全部为模拟数据 · ':''}趋势图用北京时间，活动表单和导出用 UTC（比北京时间早 8 小时）</span></footer></div>`
 }

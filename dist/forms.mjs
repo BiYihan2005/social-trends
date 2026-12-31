@@ -1,6 +1,7 @@
 import {apiFields,how,more} from './guide.mjs'
 import {iso,profiles,metrics,kinds,clock,status,valid,validate,campaign,register,event} from './core.mjs'
 import {sources,apiHelp} from './views.mjs'
+import {hosted} from './cloud.mjs'
 import {field,area,pick,small,hint,panel,esc as h} from './ui.mjs'
 const dt=(label,k,t,required=false)=>field(label+' · UTC',k,t==null?'':iso(t).slice(0,16),'datetime-local',(required?'required ':'')+'min="2000-01-01T00:00" max="2099-12-31T23:59"')
 const number=(label,k,val,attr='min="0" step="0.01" max="1000000000000"')=>field(label,k,val,'number',attr)
@@ -10,6 +11,7 @@ export const numeric=value=>value===''||value==null?null:Number(value)
 export const configFields=(c,create)=>group('这次要跟踪的活动',
   field('活动名称（Campaign） *','name',c.name,'text','required placeholder="例如，春季新品发布"')+
   (create?pick('数据来源','source',sources,c.source):field('数据来源（创建后不能更改）','fixed',sources[c.source],'text','disabled'))+
+  (create&&hosted?pick('谁能看到','visible',{me:'只有我',team:'全团队'},'me'):'')+
   '<p class="wide hint" id="sourcehint"></p>')+
   apiFields(c)+
   (create?'<details class="advanced"><summary>平台、官号、监测时段与预算</summary>':'')+
@@ -36,6 +38,7 @@ export function readCampaign(c,fd,create){
   c.officials={...c.officials,X:(fd.get('xAccount')||'').trim(),'小红书':(fd.get('redAccount')||'').trim()}
   c.confirmed=fd.has('confirmed')
   if(create)c.source=fd.get('source')
+  if(create&&c.source==='api'&&fd.get('visible')==='team')c.shared=true
   c.platforms=[...new Set([...fd.getAll('platforms'),...(fd.get('custom')||'').split(/[,，]/).map(k=>k.trim()).filter(Boolean)])]
   valid(c.platforms.length<=16&&c.platforms.every(k=>k.length<=40&&!(k in Object.prototype)),'最多选 16 个平台，每个名称不超过 40 个字符。若仍报错，请换个名称。')
   if(c.source==='api'){

@@ -235,3 +235,30 @@ export function parse(text) {
   check(rows.length, '请在表头下方至少填写一条数据。')
   return rows
 }
+
+// Two columns only: the start of a period and how many were added in it.
+export const countSheet='时间（北京时间）,新增数量\r\n'
+export function parseCounts(text){
+  check(typeof text==='string'&&text.length<=maxBytes,'文件不能超过 2 MiB。')
+  const rows=[],seen=new Set()
+  let header
+  for(const row of records(text.replace(/^\uFEFF/,''))){
+    if(!header){
+      header=row.map(x=>x.trim())
+      check(header.length===2&&header[0]==='时间（北京时间）'&&header[1]==='新增数量','表头要和模板一致，只有「时间（北京时间）」和「新增数量」两列。')
+      continue
+    }
+    const line='第 '+(rows.length+1)+' 条数据：'
+    check(rows.length<maxRows,'每次最多导入 5000 条。')
+    check(row.length===2,line+'应该只有两列。')
+    let t
+    try{t=Date.parse(instant(inBeijing(/^\S+$/.test(row[0].trim())?row[0].trim()+' 00:00':row[0])))}
+    catch{throw new Error(line+'时间格式不对，请按 2026-09-17 10:00 填写。')}
+    const n=row[1].trim()
+    check(/^\d+$/.test(n)&&Number.isSafeInteger(Number(n)),line+'数量请填 0 或正整数。')
+    check(!seen.has(t),line+'这个时间出现了两次。')
+    seen.add(t);rows.push({t,n:Number(n)})
+  }
+  check(rows.length>=2,'至少要有两条数据。')
+  return rows.sort((a,b)=>a.t-b.t)
+}

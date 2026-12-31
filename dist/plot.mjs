@@ -1,43 +1,45 @@
 import {lanes} from './channels.mjs'
+import {spikes} from './signals.mjs'
 
 export const plotStyle = `
-.sp-plot{min-width:0;position:relative;container-type:inline-size;color:#1e293b;font-size:.8125rem;line-height:1.35;font-variant-numeric:tabular-nums}
+.sp-plot{min-width:0;position:relative;container-type:inline-size;color:var(--ink);font-size:.8125rem;line-height:1.35;font-variant-numeric:tabular-nums}
 .sp-legend,.sp-actions,.sp-info{display:flex;align-items:center;gap:10px}
 .sp-legend{justify-content:space-between;gap:4px;margin-bottom:10px}
 .sp-item{min-width:0;flex:1}
 .sp-item span,.sp-item strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sp-item span{font-size:.8125rem;color:#526176}
-.sp-item i{display:inline-block;border-radius:2px;height:9px;width:9px;margin-right:5px}
-.sp-item strong{font-size:1.15rem;line-height:1.45;letter-spacing:-.02em}
-.sp-item small{color:#67778d;font-size:.75rem}
+.sp-item span{font-size:.8125rem;color:var(--muted)}
+.sp-item i{display:inline-block;border-radius:50%;height:9px;width:9px;margin-right:5px}
+.sp-item strong{font:700 1.32rem/1.35 var(--num);letter-spacing:-.01em}
+.sp-item small{color:var(--muted);font-size:.75rem}
 .sp-count{display:inline-block;white-space:nowrap}
 @container(max-width:520px){.sp-item .sp-count{display:block;margin-top:2px}.sp-item .sp-read{white-space:normal}}
 .sp-read{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sp-axes{padding:4px 6px 22px 45px}
 .sp-graph{height:202px;position:relative;touch-action:pan-y;cursor:crosshair;outline-offset:3px}
-.sp-mini .sp-graph{height:111px}
+.sp-mini .sp-graph{height:122px}
 .sp-graph svg{position:absolute;inset:0;overflow:visible;display:block;width:100%;height:100%}
 .sp-graph:focus-visible,.sp-actions>*:focus-visible{outline:2px solid #6398ed}
-.sp-y,.sp-x{color:#67748a;font-size:.75rem;white-space:nowrap;position:absolute;pointer-events:none}
+.sp-y,.sp-x{font-family:var(--num);color:var(--muted);font-size:.75rem;white-space:nowrap;position:absolute;pointer-events:none}
 .sp-y{right:calc(100% + 6px);transform:translateY(-50%)}
 .sp-x{top:calc(100% + 5px);transform:translateX(-50%)}
 .sp-x:first-of-type{transform:none}
 .sp-x:last-of-type{transform:translateX(-100%)}
-.sp-track{position:absolute;top:0;bottom:0;width:0;border-left:1px solid #314668;pointer-events:none}
+.sp-track{position:absolute;top:0;bottom:0;width:0;border-left:1px solid #4361ee;pointer-events:none}
 .sp-track i{position:absolute;width:9px;height:9px;border:1.5px solid #fff;box-shadow:0 0 0 1px #53617a20;border-radius:50%;transform:translate(-55%,-50%)}
-.sp-info{justify-content:space-between;font-size:.75rem;color:#5b6879;min-height:19px;flex-wrap:wrap;gap:3px 8px;margin-top:5px}
-.sp-time{font-size:.75rem;color:#42536a;white-space:normal}
-.sp-promo{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;margin-top:6px;color:#5a687b;font-size:.8125rem}
+.sp-info{justify-content:space-between;font-size:.75rem;color:var(--muted);min-height:19px;flex-wrap:wrap;gap:3px 8px;margin-top:5px}
+.sp-time{font-size:.75rem;color:var(--text);white-space:normal}
+.sp-promo{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;margin-top:6px;color:var(--muted);font-size:.8125rem}
 .sp-promo b{font-weight:550;color:#845410}
 .sp-promo i{display:inline-block;vertical-align:-1px;height:11px;width:12px;margin-right:5px;background:#fbe6b6;border-inline:1px solid #c98b20;border-radius:2px}
 .sp-promo i.sp-start{background:none;border:none;border-left:2px dashed #ac7112;width:3px}
+.sp-fake b{color:#b42318}.sp-fake i{background:#f7c5c7;border-color:#e5484d}
 .sp-mini .sp-promo{font-size:.75rem;margin-top:2px}
 .sp-actions{justify-content:flex-end;flex-wrap:wrap;gap:5px;margin:8px 0 0}
-.sp-actions button,.sp-actions select{font-size:.8125rem;min-height:30px;height:32px;border-radius:7px;padding:0 9px}
+.sp-actions button,.sp-actions select{font-size:.8125rem;min-height:30px;height:32px;border-radius:9px;padding:0 11px}
 .sp-actions select{padding-right:28px;max-width:100%}
-.sp-empty{min-height:98px;height:100%;display:grid;place-items:center;text-align:center;color:#61708a}
-.sp-guide{margin-right:auto;color:#5e6b80;font-size:.75rem}
-@container(max-width:420px){.sp-item strong{font-size:.9825rem}.sp-guide{width:100%}.sp-actions{justify-content:flex-start}.sp-actions button{padding:0 6px}.sp-info{gap:1px 6px}.sp-actions select{max-width:105px}.sp-mini .sp-graph{height:103px}}
+.sp-empty{min-height:98px;height:100%;display:grid;place-items:center;text-align:center;color:var(--muted)}
+.sp-guide{margin-right:auto;color:var(--muted);font-size:.75rem}
+@container(max-width:420px){.sp-item strong{font-size:1.12rem}.sp-guide{width:100%}.sp-actions{justify-content:flex-start}.sp-actions button{padding:0 6px}.sp-info{gap:1px 6px}.sp-actions select{max-width:105px}.sp-mini .sp-graph{height:103px}}
 `
 const h = s => String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
 const fmt = n => n == null ? '—' : n.toLocaleString('en-US')
@@ -51,7 +53,7 @@ function readingTime(point,short=false){
     ? time(end).slice(11,16) : clock(end)
   return interval+finish+(short?'':' 北京时间（UTC+8）')
 }
-const colors = ['#15986d','#3779dd','#ed852e']
+const colors = ['#4361ee','#0e9f8a','#ef6c35']
 const number = n => Math.round(n*100)/100
 function compact(n) {
   if (Math.abs(n)<1000) return String(number(n))
@@ -95,7 +97,8 @@ export function plot(c,p,mode,mini=false) {
     if(s.readAt!=null)source.set(s.readAt,s.source)
   }
   const channels = prepare(lanes(c,p),step,c.start,delta,false,source)
-  return wrapper({channels,delta,step,mini,boost:[p.boostFrom,p.boostTo],paid:p.boost>0})
+  return wrapper({channels,delta,step,mini,boost:[p.boostFrom,p.boostTo],paid:p.boost>0,
+    fakes:spikes(c,p).filter(x=>x.kind==='fake').map(x=>delta?[x.keys[0],x.keys.at(-1)+step]:[x.from,x.to])})
 }
 export function fanPlot(data,mini=false) {
   const channels = prepare([{label:'粉丝净增',points:data}],0,0,false,true)
@@ -199,7 +202,7 @@ function draw(model,focus,zoom,page) {
     return `<div class="sp-item"><span><i style="background:${ch.color}"></i>${h(ch.label)} <small class="sp-count" title="${delta?'当前图中能算出新增数量的时段数':'当前图中有这项数据的记录次数'}">已记录 ${count} 次</small></span>
       <strong title="${actual}">${fmt(end?.[1])}</strong>${mini?'':`<small class="sp-read" title="${actual}">${readingTime(end,true)}</small>`}</div>`
   }).join('')
-  const grid=ticks.map(n=>`<path d="M0 ${y(n)}h600" stroke="${n===0?'#cbd5e1':'#e6eaf0'}" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
+  const grid=ticks.map(n=>`<path d="M0 ${y(n)}h600" stroke="${n===0?'#cbd5e1':'#e9edf7'}" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
   const tickText=ticks.map(n=>`<span class="sp-y" style="top:${y(n)}%">${compact(n)}</span>`).join('')
   const crossesDay=time(first).slice(0,10)!==time(first+duration).slice(0,10)
   const totalLabels=Math.min(times.length+(delta?1:0),mini||crossesDay ? 3:4)
@@ -231,13 +234,25 @@ function draw(model,focus,zoom,page) {
       marks+='M'+pt+'l.01 0'
       previous=pt
     }
+    // Shade the first lane only. Broken stretches are not filled, so gaps stay visible.
+    const runs=i?[]:solid.split(/(?=M)/).reduce((all,part)=>{
+      const [from,to]=part.slice(1).split('L'),run=all.at(-1)
+      if(to){if(run?.at(-1)===from)run.push(to);else all.push([from,to])}
+      return all
+    },[])
+    const area=runs.map(run=>`<path d="M${run.join('L')}V100H${run[0].split(' ')[0]}Z" fill="${color}" opacity=".09"/>`).join('')
     const stroke=(d,w,attr='')=>d?`<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" vector-effect="non-scaling-stroke" ${attr}/>`:''
-    return stroke(solid,mini?1.8:2.15)+stroke(dash,1.55,'stroke-dasharray="3 4"')+stroke(marks,values.length>60?2.6:4)
+    return area+stroke(solid,mini?2.1:2.5)+stroke(dash,1.55,'stroke-dasharray="3 4"')+stroke(marks,values.length>60?2.6:mini?3.2:4.4)
+  }).join('')
+  const fakes=(model.fakes||[]).filter(([a,b])=>b>first&&a<first+duration)
+  const suspicion=fakes.map(([a,b])=>{
+    const left=Math.max(0,W*(a-first)/duration),right=Math.min(W,W*(b-first)/duration)
+    return `<rect x="${left}" width="${Math.max(3,right-left)}" height="100" fill="#e5484d" opacity=".2"/>`
   }).join('')
   const lines = visible.map(ch=>new Map(ch.values.map(v=>[v[0],v])))
   const breaks = delta ? times.filter((t,j)=>j && (t-times[j-1]>step || lines.some(m=>m.get(t)?.[1]==null))) : []
   const gaps=breaks.map(t=>`<path d="M${x(t)} 0v100" stroke="#8393a8" stroke-dasharray="2 4" stroke-width="1" vector-effect="non-scaling-stroke"/>`).join('')
-  const marks=`<svg aria-hidden="true" viewBox="0 0 600 100" preserveAspectRatio="none">${promo.svg}${grid}${gaps}${traces}</svg>`
+  const marks=`<svg aria-hidden="true" viewBox="0 0 600 100" preserveAspectRatio="none">${promo.svg}${suspicion}${grid}${gaps}${traces}</svg>`
   const type=fan?'比首次记录增减的粉丝数':delta?'各时段新增':'累计值 · 纵轴越往上，每格代表的数量越多'
   const guide=(mini&&!fan&&!delta?'累计值 · 纵轴每格数量不同':type)+(promo.svg.includes('<rect')?' · 浅黄色是投流时段':'')
   const currentTimes=new Set(visible.map(ch=>ch.values.at(-1)?.[2]))
@@ -246,7 +261,7 @@ function draw(model,focus,zoom,page) {
   const html=`<div class="sp-legend">${legend}</div>
     <div class="sp-axes"><div class="sp-graph" role="slider" tabindex="0" aria-label="${type}，按左右键查看各时段数据" aria-valuemin="1" aria-valuemax="${times.length}" aria-valuenow="${times.length}">
     ${empty?`<div class="sp-empty">${tip}</div>`:marks+tickText}<div class="sp-timeaxis">${tickX}</div><div class="sp-track" hidden></div></div></div>
-    <div class="sp-info"><span class="sp-time">${time(last)} 北京时间${now}</span><span>${guide}</span></div>${promo.note}`
+    <div class="sp-info"><span class="sp-time">${time(last)} 北京时间${now}</span><span>${guide}</span></div>${promo.note}${fakes.length?'<div class="sp-promo sp-fake"><b><i aria-hidden="true"></i>红色是疑似刷量的时段</b></div>':''}`
   return {html,times,visible,lines,px,y,page,pages,total:all.length}
 }
 

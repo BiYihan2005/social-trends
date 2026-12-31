@@ -1,18 +1,25 @@
-import {account,hosted,cloudClient} from './cloud.mjs'
-import {aiHelp,setupGuide} from './guide.mjs'
+import {account,hosted,cloudClient,readOnly,editing} from './cloud.mjs'
+import {aiHelp,setupGuide,teamGuide,desktopGuide,tableGuide,promptList} from './guide.mjs'
+import {prompts} from './prompts.mjs'
 import {renderMonitor,bindPlots,bj} from './monitor.mjs'
 import {facts} from './channels.mjs'
 import {money,windowEnd} from './core.mjs'
 import {campaign,change,validate,importRows,plan,event,status,label,valid,csvExport} from './core.mjs'
 import {makeDemo,tick} from './mock.mjs'
 import {report,commentCSV} from './report.mjs'
-import {template,parse,looksSensitive,sheet} from './csv.mjs'
+import {template,parse,looksSensitive,sheet,parseCounts,countSheet} from './csv.mjs'
 import {btn,small,actionIcon,esc as h,hint,field,pick,area,bindCharts} from './ui.mjs'
 import {postDetails,flags,stateBadge,available} from './views.mjs'
 import {configFields,readCampaign,fieldsPost,readPost,ruleFields,adapters,help} from './forms.mjs'
+import {mentionFields,addMention} from './alerts.mjs'
+import {conversionFields,mergeCounts} from './conversion.mjs'
 import * as vault from './vault.mjs'
+import {settle} from './motion.mjs'
 const root=document.querySelector('#root'),dialog=document.querySelector('dialog'),toast=document.querySelector('#toast')
 let campaigns=[makeDemo()],c=campaigns[0],s={},timer,dirty=false,revision=null
+// Read an invite link once, before the first redraw clears it from the address.
+const inviteIn=address=>hosted?address.match(/#invite=([0-9a-f]{64})$/)?.[1]:null
+const invited=inviteIn(location.hash)
 function resetView(home=false){
   s={tab:0,page:home?'home':'trends',all:true,fan:'X',platform:c.platforms.includes('X')?'X':c.platforms[0],home,rank:'likes',metric:'',mode:'total',kind:'all',tone:'全部',topic:'全部',focus:null}
 }
@@ -40,11 +47,20 @@ window.addEventListener('popstate',e=>{
   }else{c=campaigns[0];resetView(true)}
   try{redraw()}finally{restoring=false}
 })
+function hideEditing(node){
+  if(readOnly())node.querySelectorAll('button[data-act]').forEach(b=>{if(editing.includes(b.dataset.act.split(':')[0]))b.remove()})
+}
+let drawn={}
 function redraw(){
   remember()
   const ps=c.posts.filter(p=>p.platform===s.platform),keys=available(ps,s.platform)
   if(!keys.includes(s.rank)&&s.rank!=='score')s.rank=keys[0]
+  const page=[c.id,s.page,s.post,s.tab].join(),filter=[s.platform,s.all,s.mode,s.fan].join()
+  root.className=page!==drawn.page?'enter':filter!==drawn.filter?'swap':''
+  drawn={page,filter}
   root.innerHTML=renderMonitor(c,s,campaigns)
+  if(root.className)settle(root)
+  hideEditing(root)
   bindPlots()
   setupPage()
   bindCharts()
@@ -72,7 +88,7 @@ function show(title,content,submit='',callback=null,wide=false,credentialForm=fa
     e.preventDefault()
     if(!callback)return
     const data=new FormData(form)
-    if(credentialForm)form.reset()
+    if(credentialForm)form.querySelectorAll('input[type=password]').forEach(input=>{input.value=''})
     const submitButton=form.querySelector('[type=submit]')
     if(form.inert)return
     form.inert=true
@@ -89,6 +105,7 @@ function show(title,content,submit='',callback=null,wide=false,credentialForm=fa
     }catch(error){showError(error)}
     finally{submitButton.disabled=false;form.inert=false}
   }
+  hideEditing(dialog)
   if(!dialog.open)dialog.showModal()
   dialog.scrollTop=0
   bindCharts()
@@ -99,7 +116,7 @@ dialog.oncancel=e=>{
 }
 const portal=cloudClient({
   show,fail:showError,notify,
-  openSetup:()=>show('网页自动采集',setupGuide()),
+  openSetup:()=>show('自动采集怎么开始',setupGuide(),'',null,true),
   busy:()=>dialog.open||document.hidden||!!document.activeElement?.matches('input,select,textarea'),
   reset(){
     dismiss()
@@ -153,7 +170,7 @@ function edit(create,initial){
     const primary=dialog.querySelector('[type=submit]')
     if(create)primary.textContent=portalOnly?'查看开通步骤':'创建活动'
     dialog.querySelector('#sourcehint').textContent={
-      portal:'这里是公开体验站。请到团队专属网址登录。还没开通？点「查看开通步骤」，这里不用填活动名或密钥。',
+      portal:'这里是公开体验站。自动采集要在团队网站里用。还没有的话，点「查看开通步骤」，这里不用填活动名和密钥。',
       api:hosted?'想定时查看帖子，先建活动并添加原帖链接。确认开始后才会查询，服务商可能收费。关掉网页也会继续。':'先在网页添加帖子、下载采集计划。密钥只填在电脑助手里，确认采集后才会查询。',
       mock:'新建一个空白的 demo 示例。添加模拟帖子后，点「模拟刷新」看下一次记录，不会扣费。',
       csv:'有 Excel 投放表就选这项。先创建活动，再选文件。首次导入可按表格日期扩展监测时间，无需付费。'
@@ -170,6 +187,9 @@ function edit(create,initial){
       el.disabled=!api||!available
     })
     dialog.querySelector('#commonPlatforms').hidden=api||legacy
+    // Only automatic campaigns are stored in the team database.
+    const visible=dialog.querySelector('[name=visible]')
+    if(visible)visible.closest('label').hidden=!api
     const cap=dialog.querySelector('[name=maxCalls]')
     cap.disabled=api;cap.parentElement.hidden=api
   }
@@ -205,11 +225,12 @@ function workspace(){
   if(hosted)return portal.menu()
   const existing=vault.saved()
   const canSave=(!existing||revision===existing)&&campaigns.length>1
-  show('本地工作区',`<p>${campaigns.length-1} 个自建活动 · ${dirty?'有未保存的更改':'没有待保存的改动'}</p>`+
-    hint('点「加密保存」后，自己建的活动会保存在这台设备的这个浏览器里。不含内置示例。下次用同一浏览器和口令解锁。口令无法找回，共用设备上离开前请锁定。')+
-    `<div class="actions flow">${canSave?btn('seal',existing?'更新加密存档':'加密保存','vault','primary'):''}${existing?btn('unlock','解锁本机存档'):''}${campaigns.length>1?btn('lock','锁定并清空本页'):''}${existing?btn('erase','删除本机存档','','danger'):''}</div>`+
+  show('保存我的活动',`<p>${campaigns.length>1?`${campaigns.length-1} 个自己建的活动 · ${dirty?'有未保存的更改':'没有待保存的改动'}`:'还没有自己建的活动。demo 示例不用保存。'}</p>`+
+    hint('自己建的活动只在这个网页里，关掉就没了。点「加密保存」，会存进这台电脑的这个浏览器，下次用同一个浏览器和口令打开。口令找不回来，请记好。')+
+    hint('存在这里的内容同事看不到。想给他们看，可以下载复盘报告发过去。想几个人一起用，可以开通团队网站。')+
+    `<div class="actions flow">${canSave?btn('seal',existing?'更新加密存档':'加密保存','vault','primary'):''}${existing?btn('unlock','解锁本机存档'):''}${campaigns.length>1?btn('lock','锁定并清空本页'):''}${existing?btn('erase','删除本机存档','','danger'):''}${campaigns.length>1||existing?'':btn('create','新建活动','add','primary')}${small('team','团队网站怎么用')}</div>`+
     (existing&&!canSave?hint('这里已有一份加密存档。请先导出页面上未保存的数据，再点「解锁本机存档」查看或更新。'):'')+
-    hint('下载的报告和表格没有加密，请妥善保管。'))
+    hint('下载的报告和表格没有加密，发送前请看一遍内容。'))
 }
 function password(op){
   const save=op==='seal',erase=op==='erase',previous=vault.saved()
@@ -253,6 +274,23 @@ function importData(){
       return result.msg
     })
 }
+async function copyLink(){
+  const box=dialog.querySelector('[data-copy]'),button=dialog.querySelector('[data-act=copytext]')
+  if(!box)return
+  let ok=true
+  try{await navigator.clipboard.writeText(box.value)}catch{box.select();ok=document.execCommand('copy')}
+  button.textContent=ok?'已复制':'已选中，请按 Ctrl 或 ⌘ + C'
+}
+async function copyPrompt(id){
+  const item=prompts.find(p=>p.id===id),button=dialog.querySelector('[data-act="copy:'+id+'"]')
+  if(!item||!button)return
+  try{await navigator.clipboard.writeText(item.text);button.textContent='已复制，去发给 AI'}
+  catch{
+    // No clipboard permission. Select the text, then try the older copy command.
+    getSelection().selectAllChildren(button.closest('details').querySelector('pre'))
+    button.textContent=document.execCommand('copy')?'已复制，去发给 AI':'已选中，请按 Ctrl 或 ⌘ + C'
+  }
+}
 function processAction(action){
   const [a,id]=action.split(':')
   if(portal.action(a,id,c))return
@@ -268,6 +306,37 @@ function processAction(action){
     case 'fans':s.page='fans';break
     case 'fan':s.fan=c.platforms[id];break
     case 'manage':s.page='manage';break
+    case 'conversions':s.page='conversions';s.moment=null;break
+    case 'moment':{
+      const fromTable=document.activeElement?.closest('.eventtable')
+      s.moment=s.moment===id&&!fromTable?null:id
+      redraw()
+      if(fromTable)root.querySelector('.cv')?.scrollIntoView({block:'center'})
+      root.querySelector('.cv-mark[data-act="'+CSS.escape('moment:'+id)+'"]')?.focus({preventScroll:true})
+      return
+    }
+    case 'conversion':return show('导入转化数据',conversionFields(c),'导入',async fd=>{
+      const file=fd.get('file'),target=c
+      valid(file.size<=2097152,'文件不能超过 2 MiB。')
+      const rows=parseCounts(await file.text())
+      valid(c===target,'已切换活动。请回到原来的活动，再选一次文件。')
+      const message=mergeCounts(c,fd.get('name').trim(),rows)
+      event(c,'导入转化数据',message);mark();s.page='conversions'
+      return message
+    })
+    case 'conversionoff':return show('移除转化数据',hint('会删掉这个活动里的全部转化数据，帖子数据不受影响。'),'确认移除',()=>{
+      delete c.conversion;event(c,'移除转化数据');mark();s.page='manage'
+    })
+    case 'countsheet':return download('转化数据模板.csv','\ufeff'+countSheet)
+    case 'mention':return show('登记大 V 动态',mentionFields(c),'保存',fd=>{
+      addMention(c,post,fd);event(c,'登记大 V 动态');mark();return '已登记'
+    })
+    case 'mentionoff':{
+      const owner=c.posts.find(p=>p.mentions?.some(m=>m.id===id))
+      if(owner){owner.mentions=owner.mentions.filter(m=>m.id!==id);event(c,'删除大 V 动态');mark()}
+      break
+    }
+    case 'check':c.checked={...c.checked,[id]:!c.checked?.[id]};mark();break
     case 'all':s.all=true;break
     case 'recap':s.page='recap';s.tab=0;s.focus=null;s.kind='all';s.mode='total';break
     case 'link':return show('模拟原帖',hint(post.url)+hint('这个链接只用来区分 demo 示例里的帖子，不会打开外部网站。'))
@@ -279,16 +348,26 @@ function processAction(action){
     case 'create':return edit(true,id)
     case 'aihelp':return show('用 AI 整理评论',aiHelp())
     case 'walk':{
-      // The guide's sample post, the only demo post with an ad-spend period on its chart.
-      dismiss();c=campaigns[0];resetView();s.platform='小红书';s.all=false
-      const sample=c.posts.find(p=>p.url==='https://post.example/note/3')
-      if(sample){s.page='detail';s.post=sample.id}
+      // Fixed demo cases used by the guide.
+      dismiss();c=campaigns[0];resetView()
+      const sample=c.posts.find(p=>p.url==='https://post.example/'+({fake:'stream-1/5',good:'note/3',flat:'note/2',praise:'stream-0/0'}[id]))
+      if(sample){s.page='detail';s.post=sample.id;s.platform=sample.platform;s.mode=['fake','good','flat','praise'].includes(id)?'delta':'total'}
+      if(id==='counts'&&c.conversion)s.page='conversions'
       redraw();window.scrollTo(0,0);return
     }
     case 'sheet':return download('投放记录模板.csv','﻿'+sheet)
     case 'config':return edit(false)
     case 'help':return show('新手指南',help())
-    case 'sources':return show('数据接入',adapters())
+    case 'sources':return show(hosted?'数据接入':'自动采集怎么开始',adapters(),'',null,true)
+    case 'tableguide':return show('怎么导入表格',tableGuide(),'',null,true)
+    case 'team':return show('团队网站',teamGuide(),'',null,true)
+    case 'desktop':return show('用自己的电脑采集',desktopGuide(),'',null,true)
+    case 'prompts':
+      show('提示词清单',promptList(id),'',null,true)
+      if(id)dialog.querySelector('#prompt-'+CSS.escape(id))?.scrollIntoView({block:'start'})
+      return
+    case 'copy':return copyPrompt(id)
+    case 'copytext':return copyLink()
     case 'save':return workspace()
     case 'seal':case 'unlock':case 'erase':return password(a)
     case 'lock':return show('锁定工作区',hint('锁定后，本页内容会清空。上次加密保存的版本还在，之后没保存的改动会丢失。'),'锁定并清空本页',()=>{
@@ -330,15 +409,15 @@ function processAction(action){
     })
     case 'preview':return show('复盘报告 · Markdown',`<pre>${h(report(c))}</pre>`,null,null,true)
     case 'note':return show('团队复盘',area('哪些帖子表现好？下次打算怎么做？','note',c.note),'保存结论',fd=>{if(c.cloud)return portal.review(c,{field:'note',note:fd.get('note')}).then(()=> '已保存结论');c.note=fd.get('note');mark()})
-    case 'report':return download(filename+'review.md',report(c),'text/markdown')
-    case 'csv':return download(filename+'snapshots.csv',csvExport(c))
-    case 'comments':return download(filename+'feedback.csv',commentCSV(c))
+    case 'report':portal.exported(c,'report');return download(filename+'review.md',report(c),'text/markdown')
+    case 'csv':portal.exported(c,'csv');return download(filename+'snapshots.csv',csvExport(c))
+    case 'comments':portal.exported(c,'comments');return download(filename+'feedback.csv',commentCSV(c))
     case 'template':return download('template.csv','\ufeff'+template+'\r\n')
     case 'import':return importData()
     case 'plan':return download('plan.json',JSON.stringify(plan(c),null,2),'application/json')
   }
   redraw()
-  if(['post','fans','topicpage','recap','manage','postcomments','interest','pending'].includes(a))window.scrollTo(0,0)
+  if(['post','conversions','fans','topicpage','recap','manage','postcomments','interest','pending'].includes(a))window.scrollTo(0,0)
 }
 function detail(id){
   const post=c.posts.find(p=>p.id===id)
@@ -371,7 +450,14 @@ if(hosted){
   const exits=typeof BroadcastChannel==='function'?new BroadcastChannel('st-members'):null
   if(exits)exits.onmessage=()=>portal.invalidate()
   window.addEventListener('st-auth',()=>exits?.postMessage('changed'))
-  portal.poll(true)
+  // A link pasted into a tab that is already open does not reload the page.
+  // The popstate handler has already cleared the address, so use the event's.
+  window.addEventListener('hashchange',e=>{
+    const token=inviteIn(e.newURL)
+    if(token)portal.join(token).catch(showError)
+  })
+  if(invited)portal.join(invited).catch(showError)
+  else portal.poll(true)
   setInterval(()=>portal.poll(),20000)
   window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)portal.poll()})
