@@ -11,7 +11,7 @@ ChatGPT、Claude、Kimi、DeepSeek、豆包都可以，它们会告诉你下一�
 不知道该导表格、用自己的电脑，还是开团队网站。
 
 ```text
-我想用 Social Trends 看社媒投放的效果，但是不知道该用哪种方法，请帮我选一下。
+我想用 SocialTrends 看社媒投放的效果，但是不知道该用哪种方法，请帮我选一下。
 
 项目介绍：https://github.com/BiYihan2005/social-trends
 使用指南：https://github.com/BiYihan2005/social-trends/blob/main/docs/cloud.md
@@ -47,7 +47,7 @@ ChatGPT、Claude、Kimi、DeepSeek、豆包都可以，它们会告诉你下一�
 我想看的数据：【比如阅读、点赞、收藏、评论内容】
 我准备看【几】篇帖子，每【多久】查一次，一共看【几】天。
 
-Social Trends 现在能用这几家：
+SocialTrends 现在能用这几家：
 - 小红书和公众号用 TikHub，https://www.tikhub.io/
 - X 的浏览量用 TwittrAPI，https://www.twittrapi.com/
 - X 的曝光量用 XPOZ，https://www.xpoz.ai/，要有 Live 权限
@@ -68,7 +68,7 @@ Social Trends 现在能用这几家：
 想几个人一起用，或者关掉电脑也继续查。
 
 ```text
-我想给团队开一个 Social Trends 网站，请一步步带我做。我只会用浏览器，不会写代码。
+我想给团队开一个 SocialTrends 网站，请一步步带我做。我只会用浏览器，不会写代码。
 
 部署指南：https://github.com/BiYihan2005/social-trends/blob/main/docs/cloud.md
 数据库脚本：https://github.com/BiYihan2005/social-trends/blob/main/cloud/setup.sql
@@ -99,7 +99,7 @@ Social Trends 现在能用这几家：
 只有自己用，想把数据存在自己电脑里。
 
 ```text
-我想在自己的电脑上装 Social Trends 的电脑助手，请带我装好，再查一次数据试试。
+我想在自己的电脑上装 SocialTrends 的电脑助手，请带我装好，再查一次数据试试。
 
 助手说明：https://github.com/BiYihan2005/social-trends/blob/main/collector/README.md
 下载地址：https://github.com/BiYihan2005/social-trends/archive/refs/heads/main.zip
@@ -123,7 +123,7 @@ Social Trends 现在能用这几家：
 装了电脑助手，但不想把数据只存在电脑里。
 
 ```text
-我在用 Social Trends 的电脑助手，想把查到的数据存到云端数据库，请带我设置。
+我在用 SocialTrends 的电脑助手，想把查到的数据存到云端数据库，请带我设置。
 
 连接说明：https://github.com/BiYihan2005/social-trends/blob/main/collector/README.md
 
@@ -152,7 +152,7 @@ Social Trends 现在能用这几家：
 手上有 Excel，但是表头和模板对不上。
 
 ```text
-我有一份投放表，想导进 Social Trends，请帮我改成它要求的格式。
+我有一份投放表，想导进 SocialTrends，请帮我改成它要求的格式。
 
 第一行表头必须是下面这些，名字和顺序都不要变：
 平台,帖子链接,记录时间（北京时间）,账号,标题,阅读量,曝光量,浏览量,点赞,评论数,收藏,分享,转发,引用,书签,在看,合作费,投流费,留言原文,发布时间（北京时间）,粉丝数
@@ -176,7 +176,7 @@ Social Trends 现在能用这几家：
 报错了、查不到数据，或者不知道卡在哪里。
 
 ```text
-我在用 Social Trends 的时候遇到了问题，请帮我看看是怎么回事。
+我在用 SocialTrends 的时候遇到了问题，请帮我看看是怎么回事。
 
 项目介绍：https://github.com/BiYihan2005/social-trends
 团队网站的说明：https://github.com/BiYihan2005/social-trends/blob/main/docs/cloud.md
@@ -204,7 +204,7 @@ Social Trends 现在能用这几家：
 团队网站开好了，准备让大家用。
 
 ```text
-我开好了一个 Social Trends 团队网站，准备发给同事用。发之前，请带我检查一遍有没有安全问题。
+我开好了一个 SocialTrends 团队网站，准备发给同事用。发之前，请带我检查一遍有没有安全问题。
 
 部署指南：https://github.com/BiYihan2005/social-trends/blob/main/docs/cloud.md
 安全说明：https://github.com/BiYihan2005/social-trends/blob/main/SECURITY.md
@@ -231,12 +231,45 @@ Social Trends 现在能用这几家：
 - 如果某一步会花钱、会删东西，或者会把内容公开出去，先跟我说清楚，我同意了再继续。
 ```
 
+## 让产品后台自动发送转化数据
+
+想让申请量、注册量自动出现在图上，要请懂后台的同事或者能改代码的 AI 来做。
+
+```text
+我在用 SocialTrends 团队网站看社媒投放效果，想让我们的产品后台每小时自动把新增数量发过去，请帮我写这个小程序。
+
+- 我们的数据在哪里：【比如 PostgreSQL 数据库 / 数据仓库 / 后台导出的接口】
+- 要统计的数量：【比如每小时新增的 API 申请量】
+- 定时任务能放在哪里：【比如公司服务器的 crontab / GitHub Actions / 不知道】
+
+接口是这样的：
+- 用 POST 发到【我的团队网站网址】/_st/in，网址用 https。
+- 请求头要带两项。一项叫 Authorization，值由 Bearer、一个空格、专用口令这三部分连起来。另一项叫 Content-Type，值是 application/json。
+- 内容是 {"name":"API 申请量","time":"2026-12-31 10:00","n":12}。time 是这个小时开始的时刻，按北京时间写。n 是这一个小时新增的数量，不是累计总数。
+- 一次补很多小时，就写成 {"name":"API 申请量","points":[{"time":"…","n":12},{"time":"…","n":9}]}，最多 500 条。
+- 两次发送至少隔 10 秒。同一个小时重复发，会用新数字覆盖，所以失败了可以放心重发。
+- 成功会返回 {"ok":true}。返回 401 是口令不对，返回 400 是时间或者数量格式不对，返回 429 是发得太快。
+
+请注意：
+- 专用口令从环境变量或者密钥管理里读，不要写进代码。我不会把口令发给你。
+- 只发每小时的数量，不要发用户的名字、邮箱、手机号或者任何一条明细。
+- 每次把最近 3 个小时重发一遍，这样晚到的数据也能补上。
+- 先写一个只打印、不发送的版本给我核对数字，没问题了再打开发送。
+
+我不太懂技术，麻烦你这样帮我：
+- 一次只说一步，告诉我打开哪个网页、点哪个按钮、填什么，等我做完再说下一步。遇到专业词，用一句话解释一下。
+- 先把上面的链接打开看完，再开始教我。如果你打不开，就直接告诉我，我把内容复制给你，不要凭印象说。
+- 如果我看到的页面和你说的不一样，先让我描述一下看到了什么，不要猜。
+- 不要让我把密码、API Key 或数据库连接串发给你。需要填的时候，告诉我填在哪个页面的哪个框里就行。要我截图的话，提醒我先把这些内容遮住。
+- 如果某一步会花钱、会删东西，或者会把内容公开出去，先跟我说清楚，我同意了再继续。
+```
+
 ## 加一个新平台或者换数据库
 
 想加抖音、微博，或者换一家数据服务，要用能改代码的 AI。
 
 ```text
-我想给 Social Trends 加一个新的服务，请帮我改代码。这件事要用能直接读写代码的工具来做，比如 Claude Code、Codex 或者 Cursor。
+我想给 SocialTrends 加一个新的服务，请帮我改代码。这件事要用能直接读写代码的工具来做，比如 Claude Code、Codex 或者 Cursor。
 
 项目地址：https://github.com/BiYihan2005/social-trends
 代码结构：https://github.com/BiYihan2005/social-trends/blob/main/docs/architecture.md
