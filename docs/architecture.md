@@ -327,7 +327,7 @@ sequenceDiagram
 | 帖子 | `id`、`platform`、`url`、`account`、`title` | 活动内规范链接唯一，账号按平台区分 |
 | 帖子 | `userId` | 选择跟踪小红书官号粉丝时填写的主页 ID，与笔记 ID 分开 |
 | 帖子 | `published`、`registered` | 原帖发布时间可空，登记时间由应用记录 |
-| 帖子 | `kind`、`deal`、`cost` | official 官方、paid 付费合作、partner 非付费合作、organic 已核实自然传播、unknown 待确认。另记合作方式与博主合作费用 |
+| 帖子 | `kind`、`deal`、`cost` | official 官方、paid 付费合作、partner 非付费合作、organic 自来水（已核实自然传播）、unknown 待确认。另记合作方式与博主合作费用 |
 | 帖子 | `boost`、`boostFrom`、`boostTo` | 投流费与已知投流起止。付费合作不等于整篇内容的互动均来自投流 |
 | 帖子 | `error`、`failures`、`retryAt` | 模拟任务错误、连续失败次数和重试时间 |
 | 帖子 | `samples`、`feedback` | 累计指标快照和实际评论样本，各自独立 |
