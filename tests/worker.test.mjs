@@ -75,6 +75,15 @@ function fixture(t) {
         state.requests.push(call)
         return state.provider(call)
       }
+      if (url.origin==='https://api.tikhub.io' && url.pathname==='/api/v1/wechat_search/v2/fetch_search') {
+        const call={path:url.pathname,params:JSON.parse(init.body)}
+        state.requests.push(call)
+        return state.search(call)
+      }
+      if (url.origin==='https://api.twittrapi.com') {
+        state.requests.push({path:url.pathname})
+        return state.twitter(url)
+      }
       if (url.href==='https://api.openai.com/v1/responses') {
         state.ai.push({credential:headers.get('authorization'),payload:JSON.parse(init.body)})
         return state.aiResponse()
@@ -114,11 +123,12 @@ function fixture(t) {
       if(name==='st_commit'){
         const target=row(body.p_owner)
         if(state.beforeSave)await state.beforeSave(target,body)
-        if(team.monthly_cap!=null&&team.used>=team.monthly_cap)return json('cap')
+        if(!(body.p_count>=1))protocolErrors.push('request count')
+        if(team.monthly_cap!=null&&team.used+body.p_count>team.monthly_cap)return json('cap')
         if(!target.enabled||target.rev!==body.p_rev)return json('stale')
         inspect(body,'database patch')
         Object.assign(target,{workspace:body.p_workspace,due:body.p_due,rev:target.rev+1})
-        team.used++;team.month=new Date(state.now+8*60*minute).toISOString().slice(0,7)
+        team.used+=body.p_count;team.month=new Date(state.now+8*60*minute).toISOString().slice(0,7)
         return json('ok')
       }
       if(name==='st_shared')return json([...rows.values()].filter(r=>r.enabled&&r.owner!==body.p_me&&
@@ -772,4 +782,133 @@ test('更换密钥会暂停每一位成员正在用它的活动',async t=>{
   assert.equal(row(B).workspace.campaigns[0].state,'paused')
   await run()
   assert.equal(state.requests.length,0)
+})
+
+test('关键词找帖：没有帖子也能开始，找到的可以加入或忽略，加入后马上开始查',async t=>{
+  const {login,row,state,run}=fixture(t)
+  const a=await login()
+  await a.put()
+  const c=plan({features:['discover'],searchWords:'新品',maxCalls:20})
+  c.posts=[]
+  state.search=()=>json({code:200,data:{count:2,items:[1,2].map(n=>({title:'新品 '+n,link:'https://mp.weixin.qq.com/s/found_article_'+n}))}})
+  await a.start(c)
+  await run()
+  const current=()=>row(A).workspace.campaigns[0]
+  assert.equal(current().found.length,2)
+  assert.equal(current().posts.length,0)
+  const edit=(id,keep)=>a.call({op:'review',id:c.id,edit:{field:'found',id,keep}})
+  const [one,two]=current().found
+  ok(await edit(two.id,false))
+  ok(await edit(one.id,true))
+  assert.equal((await edit(one.id,true)).body.error,'invalid')
+  assert.equal(row(A).due,state.now)
+  await run()
+  assert.equal(current().posts[0].url,'https://mp.weixin.qq.com/s/found_article_1')
+  assert.equal(current().posts[0].samples[0].reads,100)
+  assert.equal(state.requests.length,2)
+})
+
+test('自动采集的活动：大 V 动态、提醒处理和转化数据都能保存，更新活动后还在',async t=>{
+  const {login,row,state,run}=fixture(t)
+  const a=await login()
+  await a.put('twittrapi',keys[1])
+  const c=campaign({source:'api',name:'X 测试',platforms:['X'],features:['mentions'],intervalMinutes:5,maxCalls:50})
+  register(c,{platform:'X',url:'https://x.com/i/status/77'})
+  state.twitter=url=>url.pathname.startsWith('/simpletweet')?json({data:{tweetResult:{result:{rest_id:'77',legacy:{id_str:'77',favorite_count:1}}}}}):
+    json({data:url.pathname.endsWith('/quotes')?[{id:'88',text:'太贵了，失望',quoted:{id:'77'},author:{username:'big_one',counts:{followers:250000}}}]:[],hasNextPage:false})
+  await a.start(c)
+  await run()
+  const current=()=>row(A).workspace.campaigns[0],post=()=>current().posts[0]
+  assert.equal(post().mentions[0].account,'@big_one')
+  const review=async edit=>a.call({op:'review',id:c.id,edit})
+  const alert='criticism|'+post().id+'|x-88'
+  ok(await review({field:'check',id:alert,on:true}))
+  assert.deepEqual(current().checked,{[alert]:true})
+  assert.equal((await review({field:'check',id:'criticism|x|y',on:true})).body.error,'invalid')
+  const manual={field:'mention',post:post().id,account:'@手动登记',followers:5,kind:'转发',tone:'中性',text:'看看',t:state.now}
+  ok(await review(manual))
+  assert.equal((await review(manual)).body.error,'mention')
+  assert.equal((await review({...manual,followers:-1})).body.error,'mention')
+  ok(await review({field:'mentiontone',id:'x-88',tone:'中性'}))
+  ok(await review({field:'mentionoff',id:post().mentions[1].id}))
+  ok(await review({field:'mentionoff',id:'x-88'}))
+  assert.deepEqual(post().mentions.map(m=>[m.id,m.hidden,m.tone]),[['x-88',true,'中性']])
+  ok(await review({field:'conversion',name:'注册量',rows:[{t:state.now-60*minute,n:3},{t:state.now,n:4}]}))
+  assert.equal((await review({field:'conversion',name:'注册量',rows:[{t:state.now,n:-1}]})).body.error,'counts')
+  state.now+=5*minute
+  await run()
+  assert.equal(post().mentions.length,1)
+  ok(await a.call({op:'start',campaign:{...structuredClone(current()),checked:{},conversion:null,name:'改名'},consent:true}))
+  assert.equal(current().name,'改名')
+  assert.equal(current().conversion.points.length,2)
+  assert.equal(Object.keys(current().checked).length,1)
+  assert.equal(post().mentions.length,1)
+  ok(await review({field:'conversionoff'}))
+  assert.equal(current().conversion,undefined)
+})
+
+test('转化数据自动接入：专用口令只能写一个活动，重复发送不重复计数，可以随时关闭',async t=>{
+  const {login,row,state,env,send}=fixture(t)
+  const a=await login()
+  await a.put()
+  const c=plan()
+  await a.start(c)
+  const opened=ok(await a.call({op:'intake',id:c.id,on:true})),token=opened.intake
+  assert.ok(!JSON.stringify(row(A)).includes(token.split('.')[2]))
+  assert.ok(!JSON.stringify(ok(await a.call({op:'sync'}))).includes('hash'))
+  assert.equal(opened.campaigns[0].intake,true)
+  const post=async(body,bearer=token,method='POST')=>{
+    const res=await route(new Request(origin+'/_st/in',{method,headers:{Authorization:'Bearer '+bearer,'Content-Type':'application/json'},
+      ...method==='POST'?{body:JSON.stringify(body)}:{}}),env,send)
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'),null)
+    return [res.status,await res.json()]
+  }
+  assert.deepEqual(await post({name:'API 申请量',time:'2030-01-02 10:00',n:12}),[200,{ok:true,saved:1}])
+  const points=()=>row(A).workspace.campaigns[0].conversion.points
+  assert.deepEqual(points(),[{t:Date.parse('2030-01-02T02:00:00Z'),n:12}])
+  assert.equal((await post({time:'2030-01-02 11:00',n:1}))[0],429)
+  state.now+=10000
+  assert.equal((await post({points:[{time:'2030-01-02T10:00:00+08:00',n:15},{time:1893556800,n:7}]}))[0],200)
+  assert.deepEqual(points().map(x=>x.n),[15,7])
+  state.now+=10000
+  for(const bad of [{},{time:'2030-01-02 10:00',n:1.5},{time:'昨天',n:1},{time:'2031-01-01 10:00',n:1},{points:[]}])
+    assert.deepEqual(await post(bad),[400,{error:'counts'}])
+  assert.equal((await post({time:'2030-01-02 10:00',n:1},token.slice(0,-1)+(token.endsWith('0')?'1':'0')))[0],401)
+  assert.equal((await post({time:'2030-01-02 10:00',n:1},'x'))[0],401)
+  assert.equal((await post({},token,'GET'))[0],400)
+  ok(await a.call({op:'intake',id:c.id,on:false}))
+  assert.equal((await post({time:'2030-01-02 10:00',n:1}))[0],401)
+  assert.equal(points().length,2)
+})
+
+test('排队：一分钟能查完 25 篇，不超过免费版每次 50 个请求，同时最多 5 个',async t=>{
+  const {login,row,state,run,team}=fixture(t)
+  const a=await login()
+  await a.put()
+  const c=plan({maxCalls:500})
+  for(let i=0;i<39;i++)register(c,{platform:'公众号',url:'https://mp.weixin.qq.com/s/queue_post_'+i})
+  await a.start(c)
+  let active=0,most=0
+  state.provider=async()=>{
+    most=Math.max(most,++active)
+    await new Promise(resolve=>setImmediate(resolve))
+    active--
+    return json({code:200,data:{read_num:100}})
+  }
+  const before=state.dbRequests
+  await run()
+  assert.ok(state.requests.length>=25,'only '+state.requests.length)
+  assert.ok(state.requests.length+state.dbRequests-before<=50)
+  assert.equal(most,5)
+  await run()
+  assert.equal(state.requests.length,40)
+  assert.equal(new Set(state.requests.map(r=>r.params.url)).size,40)
+  assert.equal(team.used,40)
+  assert.equal(row(A).workspace.campaigns[0].calls,40)
+  // A limit with room for three lets exactly three through.
+  ok(await a.call({op:'cap',value:43}))
+  state.now+=5*minute
+  await run()
+  assert.equal(state.requests.length,43)
+  assert.equal(row(A).workspace.campaigns[0].cloud.error,'team_cap')
 })

@@ -150,3 +150,61 @@ test('超时覆盖响应体读取，向底层传输发出中止信号',async t=>
     set.mock.restore()
   }
 })
+
+test('关键词搜索：三个平台各发一次请求，跳过回复和转发，链接整理成标准格式',async()=>{
+  const search={task:'search',word:'新品',since:'2030-01-01'}
+  const t=await run({...search,provider:'twittrapi',platform:'X'},{hasNextPage:true,nextCursor:'n',data:[
+    {id:'12',text:'新品 <b>发布</b>',author:{username:'some_one'},createdAt:'2030-01-02T00:00:00.000Z'},
+    {id:'13',text:'回复',author:{username:'a'},replyTo:{tweetId:'1'}},{id:'14',text:'转发',retweetOf:{id:'1'}}]})
+  assert.equal(t.req.url.pathname,'/search')
+  assert.equal(t.req.url.searchParams.get('searchItem'),'"新品" -filter:replies -filter:retweets since:2030-01-01')
+  assert.deepEqual(t.result.found,[{url:'https://x.com/i/status/12',account:'@some_one',title:'新品 发布',publishedAt:'2030-01-02T00:00:00.000Z'}])
+  const p=await run({...search,provider:'xpoz',platform:'X'},{results:[{id:'12',authorUsername:'b',text:'新品'},{id:'15',isRetweet:true}]})
+  assert.equal(p.req.url.searchParams.get('since'),'2030-01-01')
+  assert.equal(p.result.found.length,1)
+  const r=await run({...search,provider:'tikhub',platform:'小红书'},{code:200,data:{data:{items:[{model_type:'note',note:{id:note,title:'新品开箱',desc:'正文',timestamp:1700000000,user:{nickname:'练习号'}}},{model_type:'ads'}]}}})
+  assert.equal(r.req.url.pathname,'/api/v1/xiaohongshu/app_v2/search_notes')
+  assert.deepEqual(r.result.found,[{url:red.url,account:'练习号',title:'新品开箱 正文',publishedAt:'2023-11-14T22:13:20.000Z'}])
+  const w=await run({...search,provider:'tikhub',platform:'公众号'},{code:200,data:{count:1,items:[{title:'<em>新品</em>来了',jumpInfo:{nickName:'练习号',
+    link:'http://mp.weixin.qq.com/s?__biz=MzA5==&amp;mid=22&amp;idx=1&amp;sn=abc&amp;chksm=x#rd'}}]}})
+  assert.deepEqual(JSON.parse(w.req.body),{keyword:'新品',business_type:'article',sort:'latest',publish_time:'week',raw:false})
+  assert.deepEqual(w.result.found,[{url:'https://mp.weixin.qq.com/s?__biz=MzA5==&idx=1&mid=22&sn=abc',account:'练习号',title:'新品来了'}])
+  assert.deepEqual((await run({...search,provider:'tikhub',platform:'公众号'},{code:200,data:{count:0,items:[],no_more:'没有更多'}})).result.found,[])
+  await rejects({...search,provider:'tikhub',platform:'小红书'},{code:200,data:{data:{items:[{unknown:1}]}}},'invalid_payload')
+  await rejects({...search,word:'a"b',provider:'xpoz',platform:'X'},{},'bad_id')
+})
+
+test('翻页：把上一页的位置原样传回，位置没变就停',async()=>{
+  const row={id:'5',text:'好用',replyTo:{tweetId:post}}
+  const a=await run({...x,task:'comments'},{data:[row],hasNextPage:true,nextCursor:'CUR+/='})
+  assert.equal(a.result.next,'CUR+/=')
+  const b=await run({...x,task:'comments',cursor:'CUR+/='},{data:[],hasNextPage:true,nextCursor:'NEW'})
+  assert.equal(b.req.url.searchParams.get('cursor'),'CUR+/=')
+  assert.deepEqual(b.result,{metrics:{},comments:[],next:'NEW'})
+  assert.equal((await run({...x,task:'comments',cursor:'SAME'},{data:[row],nextCursor:'SAME'})).result.next,undefined)
+  assert.equal((await run({...live,task:'comments'},{results:[{id:'5',text:'好用',replyToTweetId:post}],has_more:false,next_page_cursor:'x'})).result.next,undefined)
+  const first=await run({...red,task:'comments'},{code:200,data:{data:{comments:[{id:'c1',content:'问'}],cursor:'{"a":1}',index:2,pageArea:'FOLDED',has_more:true}}})
+  const second=await run({...red,task:'comments',cursor:first.result.next},{code:200,data:{data:{comments:[{id:'c2',content:'答'}],has_more:false,cursor:'z'}}})
+  assert.deepEqual(['cursor','index','pageArea'].map(k=>second.req.url.searchParams.get(k)),['{"a":1}','2','FOLDED'])
+  assert.equal(second.result.next,undefined)
+  const wechat=await run({...wx,task:'comments',cursor:'buf'},{code:200,data:{comments:[{content_id:'1',content:'问'}],buffer:'buf2',has_more:true}})
+  assert.equal(JSON.parse(wechat.req.body).buffer,'buf')
+  assert.equal(wechat.result.next,'buf2')
+})
+
+test('大 V 动态：只返回粉丝满 10 万的账号，其他人的名字不离开适配器',async()=>{
+  const who=(username,followers)=>({username,counts:{followers}})
+  const q=await run({...x,task:'quotes'},{data:[{id:'31',text:'值得试试',createdAt:'2030-01-02T00:00:00.000Z',author:who('big',100000),quoted:{id:post}},
+    {id:'32',text:'一般',author:who('small_person',99999),quoted:{id:post}}]})
+  assert.deepEqual(q.result,{metrics:{},ids:['31','32'],mentions:[{id:'31',account:'@big',followers:100000,kind:'引用',at:'2030-01-02T00:00:00.000Z',text:'值得试试'}]})
+  const rt=await run({...x,task:'retweets'},{data:[{id:'41',...who('large',200000)},{id:'42',...who('small_person',3)}],nextCursor:'n'})
+  assert.equal(rt.req.url.pathname,'/tweet/'+post+'/retweets')
+  assert.deepEqual(rt.result.mentions.map(m=>m.account),['@large'])
+  const c=await run({...x,task:'comments'},{data:[{id:'5',text:'好用',replyTo:{tweetId:post},author:who('large',200000)},{id:'6',text:'嗯',replyTo:{tweetId:post},author:who('small_person',3)}]})
+  assert.equal(c.result.mentions.length,1)
+  const l=await run({...live,task:'quoters'},{results:[{id:'51',username:'large',followersCount:200000},{id:'52',username:'small_person',followersCount:2}]})
+  assert.equal(l.req.url.searchParams.get('interactionType'),'quoters')
+  const words=await run({...live,task:'quotes',accounts:['large']},{results:[{id:'61',authorUsername:'Large',text:'推荐'},{id:'62',authorUsername:'small_person',text:'嗯'}]})
+  assert.deepEqual(words.result.mentions.map(m=>m.text),['推荐'])
+  for(const {result} of [q,rt,c,l,words])assert.ok(!JSON.stringify(result).includes('small_person'))
+})
