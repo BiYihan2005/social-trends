@@ -77,7 +77,7 @@ export function fieldsPost(c,pl,p={}){
     field('帖子链接 *','url',p.url,'url',`${p.id?'disabled':'required'} maxlength="2048" placeholder="https://…"`,true)+
     field('发布账号 / 合作博主','account',p.account)+field('帖子标题','title',p.title)+(c.source==='api'&&c.platforms.includes('小红书')?field('小红书官方账号主页链接末尾的 24 位编号（查涨粉时必填）','userId',p.userId,'text','',true):'')+dt('发布时间（不填则先从登记时算起）','published',p.published)+
     field('合作方式','deal',p.deal)+number('付给博主的合作费（元）','cost',p.cost)+number('付给平台的投流费（元）','boost',p.boost)+'<output id="feeSum" class="wide"></output>'+
-    `<div class="wide">${hint('不清楚内容来源时选「待确认」。有投流再填下方时段，投流期间也可能有自然增长。表单用 UTC，北京时间请减 8 小时。')}</div>`+
+    `<div class="wide">${hint('没有合作、自发来发的帖子选「自来水」。不清楚内容来源时选「待确认」。有投流再填下方时段，投流期间也可能有自然增长。表单用 UTC，北京时间请减 8 小时。')}</div>`+
     dt('投流开始时间','boostFrom',p.boostFrom)+dt('投流结束时间','boostTo',p.boostTo))+
     hint(c.source==='api'?'请用完整原帖链接。小红书请复制浏览器里含 /explore/ 的地址，删掉问号和后面的内容。公众号请手动填发布时间，方便算出跟踪截止时间。':c.source==='mock'?'demo 示例请用虚构链接，如 https://post.example/your-id。系统不会打开链接。':'请粘贴公开原帖的固定链接，去掉登录或访问凭证。')
 }

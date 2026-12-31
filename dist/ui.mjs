@@ -24,6 +24,7 @@ const paths={
   people:'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M2 21c0-9 12-9 12 0 M16 4a4 4 0 0 1 0 8 M18 14.500c3 .8 4 3 4 6.500',
   alert:'M12 3 22 20H2Z M12 10v4 M12 17v.1',rise:'M3 17 9 11l4 4 8-9 M15 6h6v6',
   spend:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M8 7l4 5 4-5 M12 12v6 M9 13h6 M9 16h6',
+  drop:'M12 3C16 8 18.500 11 18.500 14.500a6.500 6.500 0 0 1-13 0C5.500 11 8 8 12 3Z M9 15a3 3 0 0 0 3 3',
   talk:'M4 4h16v12h-8l-5 5v-5H4Z M8 8h8 M8 12h5'
 }
 export const icon=(name,size=18)=>`<svg class="ico" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]||paths.chart}"/></svg>`

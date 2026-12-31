@@ -97,7 +97,7 @@ platform,url,account,publishedAt,collectedAt,readAt,kind,cost,boost,reads,shares
 | `title` | 标题或自定义简称，最长 512 字符。已有标题优先保留。 |
 | `publishedAt` | 帖子实际发布时间。未知时留空。 |
 | `collectedAt` | 这次观测时间，须在活动的监测窗口内。 |
-| `kind` | `official` 官方发布、`paid` 付费合作、`partner` 非付费合作、`organic` 已核实的自然传播、`unknown` 待确认。没有证据时留空或待确认。 |
+| `kind` | `official` 官方发布、`paid` 付费合作、`partner` 非付费合作、`organic` 自来水，也就是已核实的自然传播、`unknown` 待确认。没有证据时留空或待确认。 |
 | `cost` | 这条帖的合作费用，按人民币填写，可填非负小数。重复快照沿用同一笔费用，不逐条累加。 |
 | `boost` | 该帖的额外投流费，单位为元。和合作费分列填写，公众号的此列请留空。投流时段另在帖子设置中登记。 |
 | `views` / `reads` / `impressions` | 浏览、阅读、曝光。按源平台口径分别填写，不能互相补位。 |

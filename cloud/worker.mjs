@@ -421,8 +421,8 @@ async function handle(req,env,send){
       else if(m.auto)m.hidden=true
       else p.mentions=p.mentions.filter(x=>x!==m)
     }else if(e.field==='found'){
-      check(typeof e.keep==='boolean')
-      try{adopt(ws,current.id,e.id,e.keep,now)}catch(error){throw new Reject(error.message==='limit'?'limit':'invalid')}
+      check(typeof e.keep==='boolean'&&[undefined,'unknown','organic'].includes(e.kind))
+      try{adopt(ws,current.id,e.id,e.keep,now,e.kind)}catch(error){throw new Reject(error.message==='limit'?'limit':'invalid')}
       patch=()=>patchWork(row,now,shared)
     }else if(e.field==='conversion'){
       const {rows}=e

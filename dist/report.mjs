@@ -279,7 +279,7 @@ export function report(c) {
   if (cloud && c.cloud?.error) lines.push(c.cloud.error === 'exhausted' ?
     '- 本期请求次数已用完。确需继续采集时，请核对费用并调整上限。' :
     '- 部分采集任务未更新，请到「管理本期」检查任务状态及剩余次数。')
-  if (unknown) lines.push('- ' + unknown + ' 帖的合作类型待确认。请向负责人核对，暂不归入自然传播。')
+  if (unknown) lines.push('- ' + unknown + ' 帖的合作类型待确认。请向负责人核对，暂不归入自来水。')
   if (info.missing) lines.push('- 请补齐 ' + info.missing + ' 帖的费用后再核算总投入。')
   if (info.roi == null) lines.push('- 请核对活动带来的新增毛利和全部费用，再评估是否追加投入。')
   if (pending.length) lines.push('- 优先复核 ' + pending.length + ' 条待回复的评论，区分需要答疑的问题与应提交给产品团队的反馈。')

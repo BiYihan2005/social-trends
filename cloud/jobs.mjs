@@ -271,20 +271,20 @@ export function configure(state, c, now) {
 }
 
 // Start tracking a post from the search list, or put it away.
-function track(c, item, now) {
+function track(c, item, now, kind = 'unknown') {
   check(c.posts.length < maxPosts, 'limit')
   const p = register(c, {platform: item.platform, url: item.url, account: item.account, title: item.title.slice(0, 200),
-    published: item.published ?? null, kind: 'unknown'}, now)
+    published: item.published ?? null, kind}, now)
   c.found = c.found.filter(x => x !== item)
   return p
 }
-export function adopt(state, id, itemId, keep, now) {
+export function adopt(state, id, itemId, keep, now, kind = 'unknown') {
   const c = state.campaigns.find(item => item.id === id)
   const item = c?.found?.find(x => x.id === itemId && !x.dropped)
   check(c && c.state !== 'ended' && now < c.end && item, 'invalid_state')
   if (keep) {
-    const p = track(c, item, now)
-    event(c, '加入跟踪', p.title || p.url, now)
+    const p = track(c, item, now, kind)
+    event(c, kind === 'organic' ? '认领自来水' : '加入跟踪', p.title || p.url, now)
   } else item.dropped = true
   scan(state, now)
   return c

@@ -50,18 +50,26 @@ const ring=(c,ended,symbol)=>`<span class="crest" style="--done:${ended?100:Math
 // One platform's figures for the current period. Reach keeps the name the platform gives it.
 function tally(c,platform){
   const ps=c.posts.filter(p=>p.platform===platform),none=facts(c,{platform,samples:[]}),finite=Number.isFinite
-  const fs=cohort(c,ps).filter(p=>p.samples.length).map(p=>facts(c,p))
+  const fs=cohort(c,ps).filter(p=>p.samples.length).map(p=>({...facts(c,p),p}))
   const reachLabel=fs.find(f=>f.reach!=null)?.reachLabel||none.reachLabel
   const spreadLabel=fs.find(f=>f.spread!=null)?.spreadLabel||none.spreadLabel
   const scope=fs.filter(f=>f.reachLabel===reachLabel&&f.reach!=null),paired=scope.filter(f=>f.total>0&&f.reach>0)
   const fallback=fs.every(f=>f.reach==null)&&fs.some(f=>f.likes!=null)
   const acts=fs.flatMap(f=>[f.likes,f.comments,f.spread,f.extra]).filter(finite),fees=ps.map(spend).filter(n=>n!=null)
-  return {platform,ps,reachLabel,spreadLabel,paired,fallback,label:fallback?platform==='公众号'?'赞':'点赞':reachLabel,
+  return {platform,ps,scope,reachLabel,spreadLabel,paired,fallback,label:fallback?platform==='公众号'?'赞':'点赞':reachLabel,
     shown:sum(fallback?fs.map(f=>f.likes).filter(finite):scope.map(f=>f.reach)),
     counted:fallback?fs.filter(f=>f.likes!=null).length:scope.length,
     spread:sum(fs.filter(f=>f.spreadLabel===spreadLabel).map(f=>f.spread).filter(finite)),
     acts:acts.length?sum(acts):null,cost:fees.length?sum(fees):null,
     cpm:paired.length?1000*sum(paired.map(f=>f.total))/sum(paired.map(f=>f.reach)):null}
+}
+// Posts marked as unpaid, and their share of the total exposure shown at the top.
+function tide(c){
+  const mine=c.posts.filter(p=>p.kind==='organic')
+  if(!mine.length)return ''
+  const scope=platforms(c).map(k=>tally(c,k)).filter(r=>!r.fallback).flatMap(r=>r.scope)
+  const all=sum(scope.map(f=>f.reach))??0,got=scope.filter(f=>f.p.kind==='organic'),n=sum(got.map(f=>f.reach))??0
+  return `<div class="tide">${icon('drop',20)}<span>已认领 <b>${mine.length}</b> 篇</span>${got.length?`<span>带来 <b>${fmt(n)}</b> 次曝光</span>${all>0?`<span>占总曝光 <b>${n>0&&n/all<.01?'不到 1':Math.round(100*n/all)}%</b></span>`:''}${got.length<mine.length?`<small>${got.length} 篇有数据</small>`:''}`:'<small>还没有曝光数据</small>'}</div>`
 }
 const released=(c,ps)=>ps.filter(p=>p.published!=null&&p.published<=clock(c)).length
 // All platforms together: the same five figures as a single platform.
@@ -103,7 +111,7 @@ function home(c,s,all){
   return `<section class="leadboard"><i class="glow" aria-hidden="true"></i><div class="leadtitle"><h1>宣发总览</h1>${select('campaign',topicOptions,c.id,'aria-label="切换宣发主题"')}<div class="picks">${platforms(c).length>1?button('all','全部',whole):''}${platforms(c).map(k=>platformButton(c,k,!whole&&k===s.platform)).join('')}</div></div>
     ${whole?everyPlatform(c):onePlatform(c,s.platform)}</section>
     ${signalBoard(c)}
-    ${foundBox(c)}
+    ${foundBox(c,false,tide(c))}
     ${cloudBar()}
     <div class="sectionline topichead"><h2>宣发主题</h2><div class="actions flow">${btn('enter','体验示例 Campaign','play')}${btn('create','创建我的 Campaign','add','primary')}</div></div>
     <div class="topics">${all.map(item=>{
@@ -145,7 +153,7 @@ function trends(c,s){
         ${p.platform==='公众号'&&s.mode==='total'?`<strong>分享率 ${rate(f.rate)}</strong>`:''}</div>
         ${plot(c,p,s.mode,true)}
         <div class="sectionline footnote"><small>${h(wait||'更新 '+bj(f.at||f.readAt))}</small>${btn('post:'+p.id,'查看单帖','','link more')}</div></article>`
-    }).join('')||empty(c.posts.length?'这个平台暂时没有帖子。':c.source==='mock'?'点「添加帖子」登记第一篇模拟原帖。':cloudMode(c)&&discovers(c)?'可以自己添加原帖，也可以到「管理本期」从找到的新帖里挑。':cloudMode(c)?'添加原帖并确认开始采集后，趋势图会随数据更新。':'导入后，每篇帖子会在这里显示一张趋势图。')}</div>`
+    }).join('')||empty(c.posts.length?'这个平台暂时没有帖子。':c.source==='mock'?'点「添加帖子」登记第一篇模拟原帖。':cloudMode(c)&&discovers(c)?'可以自己添加原帖，也可以到「管理本期」从「自来水」里挑。':cloudMode(c)?'添加原帖并确认开始采集后，趋势图会随数据更新。':'导入后，每篇帖子会在这里显示一张趋势图。')}</div>`
 }
 function priority(f){return f.tone==='负向'||f.irony||f.topics.includes('隐私')?2:1}
 function comments(p){
@@ -203,7 +211,7 @@ function management(c,s){
   <div class="fields"><label class="field">博主合作费<input type="number" name="fee" min="0" step="0.01" placeholder="选填，元"></label><label class="field">投流费<input type="number" name="boost" min="0" step="0.01" placeholder="选填，元"></label></div>
   <div id="quickSum" class="hint">本帖合计　—</div><button type="submit" class="primary">确认平台与发布时间</button></form>`+hint(schedule))}
   ${box('本期帖子 · '+c.posts.length,`<div class="managed">${postsByTime(c).map(p=>`<button data-act="${readOnly()||cloud&&ended?'post':'editpost'}:${p.id}">${channelTag(p.platform)}<span>${h(p.account||label(p))}<small>${h(kinds[p.kind])} · 截止 ${bj(windowEnd(c,p))}</small></span><b>${money(spend(p))}</b></button>`).join('')||empty('暂无帖子')}</div>`,'')}</div>
-  ${foundBox(c,true)}
+  ${foundBox(c,true,tide(c))}
   ${conversionBox(c)}
   ${tasks(c,s)}`
 }

@@ -9,7 +9,7 @@ const blank=()=>({ready:false,providers:[],rev:null,tag:null,sessionTag:'',offli
 export const account=blank()
 export const roleNames={viewer:'只看',editor:'编辑',admin:'管理员'}
 // Buttons a view-only member cannot use. The backend refuses them as well.
-export const editing=['add','editpost','config','pause','end','rules','note','done','review','cloudStart','aihelp','share','create','mention','mentionoff','mentiontone','check','adopt','drop','conversion','conversionoff','intake']
+export const editing=['add','editpost','config','pause','end','rules','note','done','review','cloudStart','aihelp','share','create','mention','mentionoff','mentiontone','check','organic','adopt','drop','conversion','conversionoff','intake']
 export const readOnly=()=>hosted&&account.ready&&account.role==='viewer'
 const vendorNames={tikhub:'TikHub',twittrapi:'TwittrAPI',xpoz:'XPOZ'}
 const nameOf=k=>isAI(k)?aiServices[k].name:vendorNames[k]
