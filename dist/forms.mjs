@@ -1,5 +1,5 @@
 import {apiFields,how,more} from './guide.mjs'
-import {iso,profiles,metrics,kinds,clock,status,valid,validate,campaign,register,event} from './core.mjs'
+import {words,iso,profiles,metrics,kinds,clock,status,valid,validate,campaign,register,event} from './core.mjs'
 import {sources,apiHelp} from './views.mjs'
 import {hosted} from './cloud.mjs'
 import {field,area,pick,small,hint,panel,esc as h} from './ui.mjs'
@@ -18,7 +18,7 @@ export const configFields=(c,create)=>group('这次要跟踪的活动',
   group('活动信息',field('品牌','brand',c.brand)+field('产品','product',c.product)+
   field('活动主题','topic',c.topic)+field('官方账号备注','official',c.official)+
   field('X 官方账号（多个用逗号分开）','xAccount',c.officials?.X||'')+field('小红书官方账号（多个用逗号分开）','redAccount',c.officials?.['小红书']||'')+
-  area('活动描述','brief',c.brief)+field('关键词（只做记录，不会自动搜帖）','keywords',c.keywords,'text','placeholder="多个词用逗号分隔"',true)+
+  area('活动描述','brief',c.brief)+field('关键词（写进复盘报告）','keywords',c.keywords,'text','placeholder="多个词用逗号分隔"',true)+
   `<div class="wide" id="commonPlatforms"><span>目标平台 *</span><div class="checks">${Object.keys(profiles).map(k=>`<label><input type="checkbox" name="platforms" value="${h(k)}" ${c.platforms.includes(k)?'checked':''}>${h(k)}</label>`).join('')}</div>
   ${field('其他平台（多个用逗号分开）','custom',c.platforms.filter(k=>!Object.hasOwn(profiles,k)).join(','))}
   </div>`)+
@@ -48,6 +48,19 @@ export function readCampaign(c,fd,create){
     c.xProvider=fd.get('vendor')||'twittrapi'
     c.features=fd.getAll('features')
     c.maxCalls=Number(fd.get('apiCap')||20)
+    if(hosted){
+      const whole=(key,low,high,text)=>{
+        const n=Number(fd.get(key)??low)
+        valid(Number.isInteger(n)&&n>=low&&n<=high,text)
+        c[key]=n
+      }
+      whole('commentPages',1,10,'每轮最多翻几页，请填 1 到 10。')
+      whole('searchHours',1,168,'每隔几小时找一次，请填 1 到 168。')
+      whole('searchAdd',0,100,'最多自动加入几篇，请填 0 到 100。')
+      c.searchWords=(fd.get('searchWords')||'').trim()
+      const list=words(c)
+      valid(!c.features.includes('discover')||list.length&&list.length<=5&&list.every(w=>w.length<=50&&!w.includes('"')),'按关键词找新帖，请填 1 到 5 个关键词，每个不超过 50 个字，不要带英文引号。')
+    }
     valid(legacy||!old.posts.length||(old.xProvider||'twittrapi')===c.xProvider,'两家服务统计的数字不同。已有帖子时，如需更换 X 数据服务，请另建活动。')
   }
   if(create&&c.source==='mock')c.now=c.start

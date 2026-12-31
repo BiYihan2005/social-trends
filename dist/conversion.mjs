@@ -2,7 +2,8 @@
 import {signals,signalNames,bj} from './signals.mjs'
 import {persistent,channelTag} from './alerts.mjs'
 import {btn,small,esc as h,hint,box,table,field,empty} from './ui.mjs'
-import {fmt,label,valid} from './core.mjs'
+import {fmt,label} from './core.mjs'
+export {mergeCounts} from './core.mjs'
 
 const day=86400000
 const sum=arr=>arr.reduce((a,b)=>a+b,0),mean=arr=>arr.length?sum(arr)/arr.length:null
@@ -10,15 +11,6 @@ const show=n=>n==null?'—':fmt(Math.round(n*10)/10)
 const percent=(a,b)=>a==null||!(b>0)?'—':(a>=b?'+':'')+fmt(Math.round(100*(a-b)/b))+'%'
 export const stepOf=points=>points.length>1?Math.min(...points.slice(1).map((x,i)=>x.t-points[i].t)):3600000
 
-export function mergeCounts(c,name,rows){
-  valid(name&&name.length<=40,'请填写数据名称，不超过 40 个字。')
-  const known=new Map((c.conversion?.points??[]).map(x=>[x.t,x.n]))
-  let added=0,changed=0
-  for(const {t,n} of rows){if(!known.has(t))added++;else if(known.get(t)!==n)changed++;known.set(t,n)}
-  valid(known.size<=5000,'最多保留 5,000 条，请改用按天的数据。')
-  c.conversion={name,points:[...known].map(([t,n])=>({t,n})).sort((a,b)=>a.t-b.t)}
-  return '新增 '+added+' 条，更新 '+changed+' 条'
-}
 export function eventsOf(c){
   const first=c.posts.filter(p=>p.published!=null).sort((a,b)=>a.published-b.published)[0]
   return [...first?[{id:'first',t:first.published,name:'第一篇帖子发布',p:first,text:'活动从这篇帖子开始，图上从这里起算发帖后。'}]:[],
@@ -85,4 +77,5 @@ export const conversionFields=c=>field('数据名称 *','name',c.conversion?.nam
   <label class="field">选择 CSV 文件<input type="file" accept=".csv,text/csv" name="file" required></label>${small('countsheet','下载模板','download')}`+
   hint('从产品后台导出，每行填一个时段的新增数量，按小时或按天都行。时间用北京时间，填时段开始的时刻。最好带上发帖前一两天的数据，才有得比。时间相同的行会用新数字覆盖。')
 export const conversionBox=c=>!persistent(c)?'':box('转化数据（选填）',hint(c.conversion?c.conversion.name+'，已有 '+c.conversion.points.length+' 条记录。':'发布的是模型或 API，可以导入后台的申请量，看发帖后有没有跟着涨。其他产品可以换成注册量、下载量。不需要就不用管。')+
-  `<div class="actions flow">${small('conversion',c.conversion?'更新数据':'导入数据','source')}${c.conversion?small('conversions','查看')+small('conversionoff','不用了，移除'):''}</div>`)
+  (c.cloud?hint(c.intake?'已开启自动接入。产品后台每次发来的数字会直接记在这里。':'可以每次手动导入表格，也可以开启自动接入，让产品后台每小时把数字发过来。'):'')+
+  `<div class="actions flow">${small('conversion',c.conversion?'更新数据':'导入数据','source')}${c.cloud?small('intake',c.intake?'自动接入设置':'开启自动接入','sync'):''}${c.conversion?small('conversions','查看')+small('conversionoff','不用了，移除'):''}</div>`)

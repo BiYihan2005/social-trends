@@ -10,7 +10,7 @@ const step=(n,title,text,actions='')=>`<section class="guideStep"><span>${n}</sp
 const cloudEntry=()=>hosted?small('cloud',account.ready?'打开「团队」':'登录'):small('cloud','自动采集怎么开始')
 const setupDoc=link(repository+'/blob/main/docs/cloud.md','网页部署指南')
 const deploy=link('https://deploy.workers.cloudflare.com/?url=https://github.com/BiYihan2005/social-trends','一键部署到 Cloudflare')
-export const how=()=>`<p>Social Trends 是用来看社媒投放效果的，支持小红书、公众号和 X，市场、运营、公关和做增长投放的同事都可以用。</p>
+export const how=()=>`<p>SocialTrends 是用来看社媒投放效果的，支持小红书、公众号和 X，市场、运营、公关和增长投放的从业者都可以用。</p>
 <p>一次新品发布，几个平台上可能同时有几十篇帖子。这个网站会隔一段时间记一次每篇帖子的阅读、点赞和评论，画成曲线，再和投放花的钱放在一起。这样就能看出哪篇涨得好，投流有没有用，有没有刷量。活动结束以后，还可以直接导出一份复盘报告。</p>
 <p>网站里已经放了一个 demo 示例，是一款 AI 会议笔记的新品发布，一共 27 篇帖子。里面的数据都是模拟的，可以随便点，点乱了也能重置。第一次用的话，建议先按下面的顺序看一遍。</p>
 ${step('1','先看首页的「监测提醒」','打开首页往下翻一点，就是「监测提醒」，有问题的帖子会列在这里。比如桌边实验室的一篇公众号文章，在 20 分钟里多了 9,168 次阅读，而平时 20 分钟只有 150 次左右。同一段时间里点赞和收藏只多了 65 个，所以很可能是刷出来的。点下面的按钮打开这篇文章，曲线上突然冲高的那一段就是。',btn('walk:fake','打开这篇文章','play','primary'))}
@@ -75,7 +75,7 @@ export const tableGuide=()=>`<p>这个方法不花钱，也不用注册别的账
   <p>如果手上的表格和模板差得比较多，可以把表格交给 AI，让它帮你改成模板的样子。</p>
   <div class="actions flow">${small('prompts:table','复制整理表格的提示词')}${hosted?'':small('sources','返回')}</div>`
 
-export const teamGuide=()=>`<p>团队网站，就是你们团队自己开的一份 Social Trends，页面和现在这个网站一样，但是有自己的网址，要登录才能用。活动数据、投放费用和 API Key 都存在你们自己注册的账号里，做这个项目的人看不到。</p>
+export const teamGuide=()=>`<p>团队网站，就是你们团队自己开的一份 SocialTrends，页面和现在这个网站一样，但是有自己的网址，要登录才能用。活动数据、投放费用和 API Key 都存在你们自己注册的账号里，做这个项目的人看不到。</p>
   <h3>开好以后怎么用</h3>
   <p>团队里要有一个人当管理员，负责开通网站和填 API Key。管理员在网页里点「团队 → 成员和邀请」，生成一个邀请链接发给同事。同事打开链接，填上名字、邮箱和密码，就注册好了，以后用邮箱和密码登录。没有邀请链接的人注册不了，就算知道网址，也看不到里面的数据。</p>
   <p>邀请的时候，管理员可以选同事能做什么：</p>
@@ -117,7 +117,13 @@ export function more(){
   if(!hosted)return setupGuide()
   return `${webSteps()}
     <h3>每个平台能查到什么</h3>${sources()}
-    ${hint('评论原文只会取第一页，所以看到的不是全部评论。')}
+    <h3>还可以自动做的事</h3>
+    <p>建活动的时候，在「额外采集」里勾选，不勾就不查。每一项都会增加查询次数，开始之前页面会告诉你每轮最多查几次。</p>
+    <ul class="plain">
+      <li><b>评论原文</b>：可以往后翻 1 到 10 页。没有新评论就提前停下，省一点次数。评论特别多的帖子，还是可能看不全。</li>
+      <li><b>大 V 动态</b>：检查谁转发、引用了 X 上的帖子，粉丝满 10 万的会出现在首页的监测提醒里。</li>
+      <li><b>按关键词找新帖</b>：每隔几小时搜一次最近 7 天的公开帖子，找到的列在「找到的新帖」里，点「加入跟踪」才开始查。也可以设一个数量，让它自动加入。</li>
+      <li><b>转化数据</b>：在「管理本期」里开启自动接入，产品后台就能每小时把申请量、注册量发过来。</li></ul>
     <h3>用表格导入</h3><p>不想自动查的话，也可以自己填表格导进来，不花钱。</p>
     <div class="actions flow">${small('tableguide','怎么导入表格')}${small('aihelp','怎么用 AI 整理评论')}${small('prompts','提示词清单')}</div>`
 }
@@ -148,7 +154,13 @@ export const apiFields=c=>`<section class="routehelp" id="apiFields" hidden>
   <div id="cnPick">小红书和公众号都用 TikHub，能查到哪些数据取决于你开通的权限。</div>
   <div id="xPick"><label class="field">X 的数据服务（只需一个）<select name="vendor"><option value="twittrapi">TwittrAPI · 浏览</option><option value="xpoz" ${c.xProvider==='xpoz'?'selected':''}>XPOZ · 曝光，需 Live 权限</option></select></label></div>
   <b>额外采集（选填）</b>
-  ${[['comments','评论原文（只取第一页）'],['readings','小红书阅读量（需要蒲公英权限）'],['followers','官号涨粉（X / 小红书）']].map(([k,t])=>`<label class="check"><input type="checkbox" name="features" value="${k}" ${c.features?.includes(k)?'checked':''}>${t}</label>`).join('')}
+  ${[['comments',hosted?'评论原文':'评论原文（电脑助手只取第一页）'],['readings','小红书阅读量（需要蒲公英权限）'],['followers','官号涨粉（X / 小红书）'],
+    ...hosted?[['mentions','大 V 动态（自动检查谁转发、引用了 X 帖子，只记录粉丝 10 万以上的账号）'],['discover','按关键词找新帖']]:[]].map(([k,t])=>`<label class="check"><input type="checkbox" name="features" value="${k}" ${c.features?.includes(k)?'checked':''}>${t}</label>`).join('')}
+  ${hosted?`<div id="searchPick"><label class="field">关键词（最多 5 个，用逗号分开）<input name="searchWords" maxlength="300" placeholder="例如，产品名，活动话题" value="${esc(c.searchWords||c.keywords||'')}"></label>
+    <div class="fields"><label class="field">每隔几小时找一次？<input type="number" name="searchHours" min="1" max="168" step="1" value="${c.searchHours??6}"></label>
+    <label class="field">最多自动加入几篇？<input type="number" name="searchAdd" min="0" max="100" step="1" value="${c.searchAdd??0}"></label></div>
+    ${hint('填 0 就是只列出来，由你决定跟踪哪篇。自动加入的帖子，标题或正文开头要包含关键词。每个平台、每个关键词找一次算 1 次查询。')}</div>
+  <label class="field" id="pagePick">评论和大 V 动态，每轮最多翻几页？<input type="number" name="commentPages" min="1" max="10" step="1" value="${c.commentPages??3}"></label>`:''}
   <label class="field">整个活动最多查询几次？<input type="number" name="apiCap" min="1" max="1000000" step="1" value="${esc(c.source==='api'?c.maxCalls:hosted?1:20)}"></label>
-  ${hint((hosted?'第一次建议上限填 1，只查一篇帖子的基础数据。':'不勾选时只查帖子的基础数据。')+'每查一篇帖子的基础数据算 1 次，评论等另计。实际费用以服务商账单为准。')}
+  ${hint((hosted?'第一次建议上限填 1，只查一篇帖子的基础数据。':'不勾选时只查帖子的基础数据。')+'每查一篇帖子的基础数据算 1 次，评论、转发和搜索另计，每翻一页算 1 次。实际费用以服务商账单为准。')}
 </section>`
