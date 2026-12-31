@@ -78,23 +78,25 @@ begin
   return n <= p_limit;
 end $$;
 
--- Reserve one paid request: check the monthly limit, save the reservation and
--- count it in a single transaction.
-create or replace function public.st_commit(p_owner uuid, p_rev bigint, p_workspace jsonb, p_due bigint)
+-- Reserve a few paid requests: check the monthly limit, save the reservation and
+-- count them in a single transaction. The first line removes the older version.
+drop function if exists public.st_commit(uuid,bigint,jsonb,bigint);
+create or replace function public.st_commit(p_owner uuid, p_rev bigint, p_workspace jsonb, p_due bigint, p_count integer default 1)
 returns text language plpgsql set search_path = '' as $$
 declare
   t public.st_team%rowtype;
   this_month text := to_char(now() at time zone 'Asia/Shanghai', 'YYYY-MM');
   spent integer;
 begin
+  if p_count is null or p_count < 1 or p_count > 50 then return 'cap'; end if;
   select * into t from public.st_team where id = 1 for update;
   if not found then return 'cap'; end if;
   spent := case when t.month = this_month then t.used else 0 end;
-  if t.monthly_cap is not null and spent >= t.monthly_cap then return 'cap'; end if;
+  if t.monthly_cap is not null and spent + p_count > t.monthly_cap then return 'cap'; end if;
   update public.st_workspaces set workspace = p_workspace, due = p_due, rev = rev + 1, updated_at = now()
     where owner = p_owner and rev = p_rev and enabled;
   if not found then return 'stale'; end if;
-  update public.st_team set month = this_month, used = spent + 1 where id = 1;
+  update public.st_team set month = this_month, used = spent + p_count where id = 1;
   return 'ok';
 end $$;
 
@@ -137,9 +139,9 @@ begin
     execute format('grant select, insert, update, delete on public.%I to service_role', t);
   end loop;
 end $$;
-revoke all on function public.st_try(text,integer,bigint,bigint), public.st_commit(uuid,bigint,jsonb,bigint),
+revoke all on function public.st_try(text,integer,bigint,bigint), public.st_commit(uuid,bigint,jsonb,bigint,integer),
   public.st_shared(uuid,boolean), public.st_member(uuid,uuid,text,boolean) from public, anon, authenticated;
-grant execute on function public.st_try(text,integer,bigint,bigint), public.st_commit(uuid,bigint,jsonb,bigint),
+grant execute on function public.st_try(text,integer,bigint,bigint), public.st_commit(uuid,bigint,jsonb,bigint,integer),
   public.st_shared(uuid,boolean), public.st_member(uuid,uuid,text,boolean) to service_role;
 
 insert into public.st_team(id) values (1) on conflict (id) do nothing;

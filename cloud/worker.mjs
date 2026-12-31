@@ -3,8 +3,10 @@
 // Every request loads the member again, so a changed role applies at once.
 import {collectOne} from './providers.mjs'
 import {summarizeFeedback,eligibleFeedback} from './feedback.mjs'
-import {configure,control,reserve,settle,nextDue} from './jobs.mjs'
-import {looksSensitive} from '../dist/csv.mjs'
+import {adopt,configure,control,reserve,settle,nextDue} from './jobs.mjs'
+import {inBeijing,instant,looksSensitive} from '../dist/csv.mjs'
+import {discovers,mergeCounts} from '../dist/core.mjs'
+import {noteMention,signals,tones} from '../dist/signals.mjs'
 import {aiServices,isAI,modelOK} from '../dist/models.mjs'
 import * as team from './team.mjs'
 
@@ -110,11 +112,11 @@ function dbClient(env,send){
     for(let i=0;i<2;i++)try{await call('/rest/v1/st_log','POST',entry);return}catch{/* try once more */}
   }
   return {call,rpc,save,load,member,shared,saveTeam,note,isId:id=>uuid.test(id),
-    due:now=>call(table+'select=owner&due=lte.'+now+'&order=due.asc,updated_at.asc&limit=4'),
+    due:now=>call(table+'select=owner&due=lte.'+now+'&order=due.asc,updated_at.asc&limit=6'),
     rows:()=>call(table+'select=owner'),
-    // Reserve one paid request and count it against the monthly limit at once.
-    async commit(row,patch){
-      const result=await rpc('st_commit',{p_owner:row.owner,p_rev:row.rev,p_workspace:patch.workspace,p_due:patch.due})
+    // Reserve paid requests and count them against the monthly limit at once.
+    async commit(row,patch,count){
+      const result=await rpc('st_commit',{p_owner:row.owner,p_rev:row.rev,p_workspace:patch.workspace,p_due:patch.due,p_count:count})
       check(result!=='stale','stale')
       if(result!=='ok')return false
       Object.assign(row,patch,{rev:row.rev+1})
@@ -155,7 +157,7 @@ function verifyKey(provider,value,env){
   }
 }
 function services(c){
-  return [...new Set(c.posts.map(p=>p.platform==='X'?c.xProvider:'tikhub'))]
+  return [...new Set([...c.posts.map(p=>p.platform),...discovers(c)?c.platforms:[]].map(k=>k==='X'?c.xProvider:'tikhub'))]
 }
 const captions={viewer:'只看',editor:'编辑',admin:'管理员'}
 // Leave headroom for stopping tasks, removing keys and exporting old data.
@@ -211,7 +213,7 @@ async function pauseIn(db,owner,shared,match,now){
 const randomToken=()=>hex(crypto.getRandomValues(new Uint8Array(32)))
 const mint=async()=>{const token=randomToken();return [token,await tokenHash(token)]}
 const permission={sync:'viewer',logout:'viewer',password:'viewer',exported:'viewer',
-  start:'editor',pause:'editor',resume:'editor',end:'editor',share:'editor',review:'editor',preview:'editor',analyze:'editor',
+  start:'editor',pause:'editor',resume:'editor',end:'editor',share:'editor',review:'editor',intake:'editor',preview:'editor',analyze:'editor',
   key:'admin',remove:'admin',cap:'admin',team:'admin',invite:'admin',revoke:'admin',member:'admin',reset:'admin'}
 
 // Slow down password guessing per address and per account. Only keyed hashes
@@ -366,7 +368,7 @@ async function handle(req,env,send){
     let c
     try{c=configure(ws,data.campaign,now)}catch{throw new Reject('plan')}
     c.shared=current?current.shared===true:data.shared===true
-    check(c.posts.length>0 && keysReady(c),'missing')
+    check(c.posts.length+Number(discovers(c))>0 && keysReady(c),'missing')
     check(ws.campaigns.length<=40&&c.posts.length<=200&&!full(ws),'limit')
     await db.save(row,patchWork(row,now,shared))
     await db.note(me.name,current?'更新并启动采集':'开始采集',c.name)
@@ -386,11 +388,50 @@ async function handle(req,env,send){
     current.shared=data.shared
     await db.save(row,{workspace:ws})
     await db.note(me.name,data.shared?'共享给团队':'改回只有自己可见',current.name)
+  }else if(op==='intake'){
+    check(current&&typeof data.on==='boolean')
+    // Only a hash is stored. The full token is shown once, like an invite link.
+    const secret=randomToken()
+    ws.intake={...ws.intake}
+    if(data.on){ws.intake[current.id]={hash:await tokenHash(secret),at:0};current.intake=true}
+    else{delete ws.intake[current.id];delete current.intake}
+    await db.save(row,{workspace:ws})
+    await db.note(me.name,data.on?'开启转化数据自动接入':'关闭转化数据自动接入',current.name)
+    return reply({...await publicState(db,me),...data.on?{intake:[home,current.id,secret].join('.')}:{}})
   }else if(op==='review'){
     check(current)
-    verifyInput(data.edit)
     const e=data.edit
-    if(e.field==='note'){
+    check(e!==null&&typeof e==='object')
+    // Alert ids contain post ids, so they are matched against the real list instead.
+    if(e.field!=='check')verifyInput(e)
+    let patch=()=>({workspace:ws})
+    if(e.field==='check'){
+      check(typeof e.on==='boolean'&&signals(current).some(x=>x.id===e.id))
+      const {[e.id]:_,...rest}=current.checked??{}
+      current.checked=e.on?{...rest,[e.id]:true}:rest
+    }else if(e.field==='mention'){
+      const p=current.posts.find(x=>x.id===e.post)
+      check(p&&p.platform==='X')
+      try{noteMention(current,p,e,now)}catch{throw new Reject('mention')}
+    }else if(e.field==='mentionoff'||e.field==='mentiontone'){
+      const p=current.posts.find(x=>x.mentions?.some(m=>m.id===e.id)),m=p?.mentions.find(x=>x.id===e.id)
+      check(m)
+      if(e.field==='mentiontone'){check(tones.includes(e.tone));m.tone=e.tone}
+      // An entry found by the scheduler is only hidden, or it would come back.
+      else if(m.auto)m.hidden=true
+      else p.mentions=p.mentions.filter(x=>x!==m)
+    }else if(e.field==='found'){
+      check(typeof e.keep==='boolean')
+      try{adopt(ws,current.id,e.id,e.keep,now)}catch(error){throw new Reject(error.message==='limit'?'limit':'invalid')}
+      patch=()=>patchWork(row,now,shared)
+    }else if(e.field==='conversion'){
+      const {rows}=e
+      check(typeof e.name==='string'&&e.name.trim()&&e.name.length<=40&&Array.isArray(rows)&&rows.length>0&&rows.length<=5000&&
+        rows.every(x=>countOK(x,now)),'counts')
+      try{mergeCounts(current,e.name.trim(),rows)}catch{throw new Reject('counts')}
+    }else if(e.field==='conversionoff'){
+      delete current.conversion
+    }else if(e.field==='note'){
       check(typeof e.note==='string'&&e.note.length<=15000)
       current.note=e.note
     }else if(e.field==='weights'){
@@ -409,7 +450,7 @@ async function handle(req,env,send){
       item.done=e.done
     }
     check(!full(ws),'limit')
-    await db.save(row,{workspace:ws})
+    await db.save(row,patch())
   }else{
     check(current&&names.some(name=>isAI(name)&&shared.secrets[name]),'missing')
     const samples=samplesFor(current)
@@ -431,52 +472,117 @@ async function handle(req,env,send){
   return done()
 }
 
-async function runOwner(owner,db,env,send,shared){
-  // One reservation is committed before any metered call. A separate write
-  // settles it. A lost CAS never causes the external request to be repeated.
-  let row=await db.load(owner)
-  for(let step=0;step<3;step++){
+const countOK=(x,now)=>x!==null&&typeof x==='object'&&Number.isSafeInteger(x.t)&&x.t>=946684800000&&x.t<=now+3600000&&
+  Number.isSafeInteger(x.n)&&x.n>=0
+// Times are the start of a period: with a time zone, or plain Beijing time.
+function countTime(value){
+  if(typeof value==='number')return value<1e11?value*1000:value
+  if(typeof value!=='string'||value.length>40)return NaN
+  const text=/^\S+$/.test(value.trim())&&!value.includes('T')?value.trim()+' 00:00':value
+  try{return Date.parse(instant(inBeijing(text)))}catch{return NaN}
+}
+// A product's own backend posts its hourly numbers here. The token opens one
+// campaign and can only add counts. It cannot read anything.
+async function intake(req,env,send){
+  const url=new URL(req.url),[scheme,token='']=(req.headers.get('Authorization')||'').split(' ')
+  check(url.protocol==='https:'&&!url.search&&req.method==='POST'&&
+    (req.headers.get('Content-Type')||'').split(';')[0]==='application/json','invalid')
+  const [owner,id,secret,extra]=token.split('.')
+  check(scheme==='Bearer'&&uuid.test(owner)&&/^[A-Za-z0-9][\w-]{0,95}$/.test(id)&&/^[0-9a-f]{64}$/.test(secret)&&extra===undefined,'token')
+  const hash=await tokenHash(secret),db=dbClient(env,send)
+  const data=await requestData(req)
+  const list=Array.isArray(data?.points)?data.points:[data]
+  const now=Date.now(),rows=list.map(x=>({t:countTime(x?.time),n:x?.n}))
+  for(let attempt=0;;attempt++){
+    const row=await db.load(owner,'token'),ws=row.workspace
+    const gate=ws.intake&&Object.hasOwn(ws.intake,id)?ws.intake[id]:null
+    const c=ws.campaigns.find(x=>x.id===id)
+    check(gate&&gate.hash===hash&&c,'token')
+    check(rows.length>0&&rows.length<=500&&rows.every(x=>countOK(x,now)),'counts')
+    check(now-gate.at>=10000,'wait')
+    check(!full(ws),'limit')
+    const name=data.name??c.conversion?.name??'API 申请量'
+    check(typeof name==='string'&&name.trim()&&name.length<=40,'counts')
+    verifyInput(name)
+    try{mergeCounts(c,name.trim(),rows)}catch{throw new Reject('counts')}
+    gate.at=now
+    try{await db.save(row,{workspace:ws});return reply({ok:true,saved:rows.length})}
+    catch(error){if(attempt>=3||error.message!=='stale')throw error}
+  }
+}
+
+// One run may send 50 requests on Cloudflare's free plan, six at a time. Keep
+// two for the shared rows and a few to save again after someone else edited.
+const plannedRequests=44,batch=5
+function lanes(size){
+  let free=size
+  const waiting=[]
+  return async work=>{
+    if(free)free--
+    else await new Promise(resolve=>waiting.push(resolve))
+    try{return await work()}
+    finally{if(waiting.length)waiting.shift()();else free++}
+  }
+}
+async function runOwner(owner,db,env,send,shared,run){
+  // Reservations are committed before any metered call. A separate write settles
+  // them. A lost CAS never causes the external requests to be repeated.
+  let row=await db.load(owner),left=run.each-1,most=batch
+  while(left>=3&&Date.now()-run.began<40000){
     const now=Date.now()
     if(row.due===null||row.due>now)return
     if(full(row.workspace)){await db.save(row,stopFull(row,now));return}
-    const before=structuredClone(row.workspace)
-    const ticket=reserve(row.workspace,now,providers(shared))
-    if(!ticket){await db.save(row,patchWork(row,now,shared));return}
-    if(!await db.commit(row,patchWork(row,now,shared))){
-      // Monthly limit reached. Nothing was reserved, so look again in an hour.
+    const before=structuredClone(row.workspace),tickets=[]
+    for(let room=Math.min(most,left-2);room>0;room--){
+      const ticket=reserve(row.workspace,now,providers(shared))
+      if(!ticket)break
+      tickets.push(ticket)
+    }
+    left--
+    if(!tickets.length){await db.save(row,patchWork(row,now,shared));return}
+    if(!await db.commit(row,patchWork(row,now,shared),tickets.length)){
+      // The monthly limit has no room for all of them. Nothing was reserved.
       row.workspace=before
-      for(const {id} of ticket.targets)before.campaigns.find(c=>c.id===id).cloud.error='team_cap'
+      if(tickets.length>1){most=1;continue}
+      // Not even one is left, so look again in an hour.
+      for(const {id} of tickets[0].targets)before.campaigns.find(c=>c.id===id).cloud.error='team_cap'
       await db.save(row,{workspace:before,due:now+60*minute})
       return
     }
-    const name=ticket.job.provider
-    let result=null,code='missing_credential'
-    try{
-      const key=await protect(env,name,shared.secrets[name],true)
-      try{result=await collectOne(ticket.job,key,send);code=''}
-      catch(error){code=error.message}
-    }catch{/* A wrong master key never triggers a provider call. */}
-    for(let attempt=0;attempt<2;attempt++){
+    left-=tickets.length+1
+    const answers=await Promise.all(tickets.map(async ticket=>{
+      let key
+      try{key=await run.key(ticket.job.provider)}
+      catch{return [null,'missing_credential']/* A wrong master key never triggers a provider call. */}
+      try{return [await run.lane(()=>collectOne(ticket.job,key,send)),'']}
+      catch(error){return [null,error.message]}
+    }))
+    for(;;){
       const end=Date.now()
       const settled=structuredClone(row.workspace)
-      settle(settled,ticket,result,code,end)
+      tickets.forEach((ticket,i)=>settle(settled,ticket,...answers[i],end))
       const over=full(settled)
       if(!over)row.workspace=settled
       try{await db.save(row,over?stopFull(row,end):patchWork(row,end,shared));break}
       catch(err){
-        if(attempt||!(err instanceof Reject)||err.message!=='stale')throw err
+        if(run.spare<2||!(err instanceof Reject)||err.message!=='stale')throw err
+        run.spare-=2
         row=await db.load(owner)
       }
     }
   }
 }
 export async function runSchedule(env,send=fetch){
-  const db=dbClient(env,send)
-  const rows=await db.due(Date.now())
+  const db=dbClient(env,send),began=Date.now()
+  const rows=await db.due(began)
   if(!rows.length)return
-  const shared=await db.shared()
+  const shared=await db.shared(),opened=new Map()
+  const run={began,each:Math.floor(plannedRequests/rows.length),spare:4,lane:lanes(5),key:name=>{
+    if(!opened.has(name))opened.set(name,protect(env,name,shared.secrets[name],true))
+    return opened.get(name)
+  }}
   // Bounded fanout. Other users continue even if one account is unavailable.
-  await Promise.allSettled(rows.map(({owner})=>runOwner(owner,db,env,send,shared)))
+  await Promise.allSettled(rows.map(({owner})=>runOwner(owner,db,env,send,shared,run)))
 }
 async function assets(req,env,url){
   const asset=await env.ASSETS.fetch(req)
@@ -489,6 +595,13 @@ async function assets(req,env,url){
 }
 export async function route(req,env,send=fetch){
   const url=new URL(req.url)
+  if(url.pathname==='/_st/in'){
+    try{return await intake(req,env,send)}
+    catch(err){
+      const error=err instanceof Reject?err.message:'failed'
+      return reply({error},{token:401,wait:429,stale:409,failed:500}[error]??400)
+    }
+  }
   if(url.pathname!=='/_st/v1')return assets(req,env,url)
   try{return await handle(req,env,send)}
   catch(err){
