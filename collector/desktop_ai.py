@@ -84,7 +84,7 @@ class _Analysis:
     def __init__(self, root):
         self.root = root
         self.win = tk.Toplevel(root)
-        self.win.title("Social Trends · AI 留言归纳")
+        self.win.title("SocialTrends · AI 留言归纳")
         self.win.transient(root)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         self.win.columnconfigure(0, weight=1)

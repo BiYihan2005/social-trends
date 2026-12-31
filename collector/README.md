@@ -1,4 +1,4 @@
-# Social Trends 电脑助手使用手册
+# SocialTrends 电脑助手使用手册
 
 [打开监测网页](https://biyihan2005.github.io/social-trends/) · [下载完整助手 ZIP](https://github.com/BiYihan2005/social-trends/archive/refs/heads/main.zip) · [返回项目说明](../README.md)
 
@@ -53,7 +53,7 @@ X 的两个服务选一个即可。TwittrAPI 使用直连密钥，RapidAPI 的�
 3. **Windows** 双击 `launch.pyw`。若打开的是编辑器，请右键选择 Python Launcher 或 Python 的窗口程序作为打开方式。[Windows 官方说明](https://docs.python.org/3/using/windows.html)
 4. **macOS** 安装后按[官方说明](https://docs.python.org/3/using/mac.html)运行 Python 文件夹中的 `Install Certificates.command`。在 Finder 右键 `launch.pyw`，选「打开方式 → Python Launcher」，也可以把它拖到 Python Launcher 上。只运行来源可信的完整副本。
 
-若双击仍打不开，在项目文件夹里打开终端。Windows 运行 `py -3 launch.pyw`，macOS 运行 `python3 launch.pyw`。看到「Social Trends · 采集助手」即可。使用官方 Python 3.10+ 和 Tk 的双击流程仍需在目标电脑上确认。
+若双击仍打不开，在项目文件夹里打开终端。Windows 运行 `py -3 launch.pyw`，macOS 运行 `python3 launch.pyw`。看到「SocialTrends · 采集助手」即可。使用官方 Python 3.10+ 和 Tk 的双击流程仍需在目标电脑上确认。
 
 ## 第四步　采一轮，核对结果和费用
 
